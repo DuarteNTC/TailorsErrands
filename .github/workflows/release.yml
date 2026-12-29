@@ -1,0 +1,74 @@
+# Push a tag to publish:
+#   v1.2.0.0          -> stable release
+#   testing-v1.2.0.0  -> testing release (only users who opted in to testing get it)
+# The version in the tag must equal <Version> in the .csproj.
+name: Release
+
+on:
+  push:
+    tags: ['v*', 'testing-v*']
+
+permissions:
+  contents: write
+
+# Two releases must not edit repo.json at the same time.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      DALAMUD_HOME: ${{ github.workspace }}\.dalamud
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Download Dalamud
+        run: |
+          Invoke-WebRequest https://goatcorp.github.io/dalamud-distrib/latest.zip -OutFile dalamud.zip
+          Expand-Archive dalamud.zip -DestinationPath $env:DALAMUD_HOME
+
+      - name: Build
+        run: dotnet build TailorsErrands/TailorsErrands.csproj -c Release
+
+      - name: Check the package against the tag
+        run: |
+          $zip = @(Get-ChildItem TailorsErrands/bin -Recurse -Filter latest.zip)
+          if ($zip.Count -ne 1) { throw "Expected one latest.zip, found $($zip.Count)" }
+          Copy-Item $zip[0].FullName latest.zip
+          python tools/repo_tool.py verify-zip latest.zip --tag $env:TAG
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      # The release goes up before repo.json changes, so the feed never points at a missing file.
+      - name: Create the GitHub release
+        run: |
+          $extra = @()
+          if ($env:TAG.StartsWith('testing-')) { $extra += '--prerelease' }
+          gh release create $env:TAG latest.zip --title $env:TAG --generate-notes @extra
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Update repo.json
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch origin $env:DEFAULT_BRANCH
+          git switch --force-create publish "origin/$env:DEFAULT_BRANCH"
+          python tools/repo_tool.py update latest.zip --tag $env:TAG --repo $env:GITHUB_REPOSITORY --repo-json repo.json
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git add repo.json
+          git commit -m "Publish $env:TAG"
+          git push origin "HEAD:$env:DEFAULT_BRANCH"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
