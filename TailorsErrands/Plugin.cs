@@ -1,14 +1,21 @@
+using System;
+using System.IO;
+using System.Linq;
 using Dalamud.Game;
 using Dalamud.Game.Addon.Lifecycle;
 using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
+using Dalamud.Game.Chat;
 using Dalamud.Game.Command;
 using Dalamud.Interface.Windowing;
 using Dalamud.IoC;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
+using Lumina.Excel;
 using Lumina.Excel.Sheets;
+using TailorsErrands.Character;
 using TailorsErrands.Looks;
 using TailorsErrands.Owned;
+using TailorsErrands.Plates;
 using TailorsErrands.Windows;
 
 namespace TailorsErrands;
@@ -16,26 +23,51 @@ namespace TailorsErrands;
 public sealed class Plugin : IDalamudPlugin
 {
     private const string CommandName = "/errands";
+    private const uint PlateSaved = 4382; // row in the sheet LogMessage: "Glamour plate 1 saved."
+
+    // Glamour dresser, armoire (to store and to take out), summoning bell and saddlebag.
+    private static readonly string[] StorageWindows = ["MiragePrismPrismBox", "Cabinet", "CabinetWithdraw", "RetainerList", .. OwnedItems.SaddlebagWindows];
 
     [PluginService] internal static IDalamudPluginInterface PluginInterface { get; private set; } = null!;
     [PluginService] internal static ICommandManager CommandManager { get; private set; } = null!;
     [PluginService] internal static IDataManager DataManager { get; private set; } = null!;
     [PluginService] internal static ITextureProvider TextureProvider { get; private set; } = null!;
     [PluginService] internal static IAddonLifecycle AddonLifecycle { get; private set; } = null!;
+    [PluginService] internal static IClientState ClientState { get; private set; } = null!;
+    [PluginService] internal static ICondition Condition { get; private set; } = null!;
+    [PluginService] internal static IObjectTable ObjectTable { get; private set; } = null!;
+    [PluginService] internal static ITextureReadbackProvider TextureReadback { get; private set; } = null!;
     [PluginService] internal static IFramework Framework { get; private set; } = null!;
+    [PluginService] internal static IChatGui ChatGui { get; private set; } = null!;
     [PluginService] internal static IPluginLog Log { get; private set; } = null!;
 
     private readonly WindowSystem windowSystem = new("TailorsErrands");
     private readonly MainWindow mainWindow;
     private readonly LinkReader linkReader = new();
     private readonly OwnedItems owned;
+    private readonly CharacterPreview preview;
+    private readonly Art art;
+    private readonly Lettering lettering;
+    private readonly CardPhotos photos;
+    private readonly PlateMaker plateMaker;
+    private long nextPlateUpdate;
 
     // Runs off the main thread: game objects (IObjectTable etc.) are not accessible in here.
     public Plugin()
     {
         var configuration = PluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
-        this.owned = new OwnedItems(DataManager, Log, configuration.RetainerNames, configuration.Save);
-        this.mainWindow = new MainWindow(configuration, new LookImporter(this.linkReader, CreateMatcher), CreateTags, this.owned.Read);
+        this.owned = new OwnedItems(DataManager, Log, configuration.RetainerNames, configuration.Armoires, configuration.LastRead, configuration.Save);
+        var pictures = new LookPictures(Path.Combine(PluginInterface.GetPluginConfigDirectory(), "looks"));
+        this.preview = new CharacterPreview(Framework, ClientState, ObjectTable, Condition, DataManager, TextureReadback, Log, pictures,
+            look => configuration.Looks.Contains(look), configuration.Save);
+        this.art = new Art(TextureProvider, Log);
+        this.lettering = new Lettering(PluginInterface.UiBuilder, Log);
+        this.photos = new CardPhotos(TextureProvider, DataManager, Log);
+        var stage = new Stage(this.art, this.lettering);
+        var pieces = new PieceList(stage, CreateTags);
+        this.plateMaker = CreatePlateMaker(new GamePlateWindow(this.owned));
+        this.mainWindow = new MainWindow(configuration, new LookImporter(this.linkReader, CreateMatcher), stage, pieces, new PlateView(stage, pieces, this.plateMaker, this.owned.ArmoireTakes),
+            pictures, this.photos, this.preview, this.owned, CreateWardrobe, new EnglishNames(DataManager));
         this.windowSystem.AddWindow(this.mainWindow);
 
         // Subscribe last. If the constructor throws, Dispose is never called and subscriptions would leak.
@@ -44,6 +76,11 @@ public sealed class Plugin : IDalamudPlugin
             HelpMessage = "Open the main window. Add the link of a glamour to import it.",
         });
         AddonLifecycle.RegisterListener(AddonEvent.PostSetup, "RetainerList", this.OnRetainerList);
+        AddonLifecycle.RegisterListener(AddonEvent.PostSetup, OwnedItems.SaddlebagWindows, this.OnSaddlebagOpening);
+        AddonLifecycle.RegisterListener(AddonEvent.PreFinalize, StorageWindows, this.OnStorageClosing);
+        ClientState.Logout += this.OnLogout;
+        ChatGui.LogMessage += this.OnLogMessage;
+        Framework.Update += this.OnUpdate;
         PluginInterface.UiBuilder.Draw += this.windowSystem.Draw;
         PluginInterface.UiBuilder.OpenMainUi += this.ToggleMainUi;
 #if DEBUG
@@ -55,9 +92,16 @@ public sealed class Plugin : IDalamudPlugin
     {
         PluginInterface.UiBuilder.OpenMainUi -= this.ToggleMainUi;
         PluginInterface.UiBuilder.Draw -= this.windowSystem.Draw;
-        AddonLifecycle.UnregisterListener(this.OnRetainerList);
+        Framework.Update -= this.OnUpdate;
+        ChatGui.LogMessage -= this.OnLogMessage;
+        AddonLifecycle.UnregisterListener(this.OnRetainerList, this.OnSaddlebagOpening, this.OnStorageClosing);
+        ClientState.Logout -= this.OnLogout;
         CommandManager.RemoveHandler(CommandName);
         this.windowSystem.RemoveAllWindows();
+        this.preview.Dispose();
+        this.photos.Dispose();
+        this.lettering.Dispose();
+        this.art.Dispose();
         this.linkReader.Dispose();
     }
 
@@ -75,8 +119,54 @@ public sealed class Plugin : IDalamudPlugin
         DataManager.GetExcelSheet<SpecialShop>(),
         DataManager.GetExcelSheet<Glasses>());
 
+    private static Wardrobe CreateWardrobe() => new(
+        DataManager.GetExcelSheet<Item>(),
+        DataManager.GetExcelSheet<Item>(ClientLanguage.English),
+        DataManager.GetExcelSheet<Glasses>(),
+        DataManager.GetExcelSheet<Ornament>(),
+        DataManager.GetExcelSheet<ClassJob>(),
+        DataManager.GetExcelSheet<RawRow>(name: "ClassJobCategory"),
+        DataManager.GetExcelSheet<EquipSlotCategory>(),
+        DataManager.GetExcelSheet<EquipRaceCategory>());
+
+    internal static PlateMaker CreatePlateMaker(IPlateWindow window)
+    {
+        var items = DataManager.GetExcelSheet<Item>();
+        var stains = DataManager.GetExcelSheet<Stain>();
+        return new PlateMaker(window, item => items.GetRowOrDefault(item)?.DyeCount ?? 0, dye => PlatePlan.DyesFor(stains.GetRow(dye)), () => Environment.TickCount64, line => Log.Information("{Line}", line));
+    }
+
     // At a summoning bell, also while the window is closed.
     private void OnRetainerList(AddonEvent type, AddonArgs args) => this.owned.LearnRetainers();
+
+    private void OnSaddlebagOpening(AddonEvent type, AddonArgs args) => this.owned.OnSaddlebagOpening();
+
+    // Also while the window of the plugin is closed.
+    private void OnStorageClosing(AddonEvent type, AddonArgs args)
+    {
+        if (OwnedItems.SaddlebagWindows.Contains(args.AddonName))
+            this.owned.OnSaddlebagClosing();
+        this.owned.Read();
+    }
+
+    private void OnLogout(int type, int code) => this.owned.OnLogout();
+
+    private void OnLogMessage(ILogMessage message)
+    {
+        if (message.LogMessageId != PlateSaved)
+            return;
+        message.TryGetIntParameter(0, out var number);
+        Log.Information("The game says that it saved plate {Number}", number);
+        this.plateMaker.OnSaved(number - 1);
+    }
+
+    private void OnUpdate(IFramework framework)
+    {
+        if (Environment.TickCount64 < this.nextPlateUpdate)
+            return;
+        this.nextPlateUpdate = Environment.TickCount64 + 100;
+        this.plateMaker.Update();
+    }
 
     private void ToggleMainUi() => this.mainWindow.Toggle();
 

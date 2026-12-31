@@ -13,8 +13,28 @@ A [Dalamud](https://github.com/goatcorp/Dalamud) plugin for FINAL FANTASY XIV. Y
 - Finds every piece and both dyes in the game data, and says which ones it does not know.
 - Shows which pieces are from the online store and which are from an event, and from which one.
 - Shows which pieces you already own and where: glamour dresser, armoire, equipped, armoury chest, inventory, saddlebag, or which retainer. The glamour
-  dresser, armoire, saddlebag and retainers do not have to be open: while they are closed, the plugin uses the record the game keeps for its own item search.
-- Keeps the looks you imported.
+  dresser, armoire, saddlebag and retainers do not have to be open: while they are closed, the plugin uses the record the game keeps for its own item
+  search. The game does not keep that record up to date for the armoire, so the plugin remembers what was in there when you last opened it.
+- **Sync** reads everything again and lists every storage: which ones are up to date, when the others were last read, and what to open. It opens and closes
+  the saddlebag by itself. The rest gets its mark when you open it.
+- Keeps the looks you imported in a catalog, with a search by name, author or piece.
+- Shows your own character in a look, drawn by the game itself. Only you see it, and your real character does not change. Slots the look does not name stay
+  empty, fashion accessories are not shown, and there is no preview in duties, cutscenes and group pose. The first time also makes the picture for the catalog.
+  Drag to turn the character, drag with the right button to move it, and use the wheel to zoom in on what the mouse points at. A right click shows it as a
+  whole again.
+- The **atelier**, behind the scissors on the left, makes looks of your own from every piece in the game, whether you have it or not. Choose a place around
+  your character, then a piece and its dyes. You can search by name, and filter by job, by what takes a dye and by what you own. Pieces your character can
+  not wear because of its race or sex are left out. Your work is saved in the catalog by itself. **Edit** on an imported look changes a copy of it.
+- **Export** gives a look of your own to others. **Copy as text** makes a text for a friend, who copies it and presses **Paste**. For Eorzea Collection, which
+  has no way for a program to hand something in, it lists the names of all pieces and dyes in the order of the site. Click a line to copy it.
+- Lets you leave out what you do not like: hold Ctrl and click a piece of a look to remove it. It moves to the tab **Removed**, and **Put back** returns it to
+  its place. Your character, the count on the card and the glamour plate go by the pieces that are left.
+- Puts a look on one of your 20 glamour plates once you have its pieces. Press **Craft glamour plate** on its page, open your glamour dresser and choose the
+  plate. You see beforehand which dyes this uses up and which ones you lack. The plugin then fills the plate in the game's own window, with pieces from the
+  glamour dresser and the armoire and dyes from your inventory. The game asks before it saves the plate, and only you answer that. Hold Ctrl on the button to
+  leave off the pieces you do not have.
+
+Apart from glamour plates and the saddlebag, the plugin only reads.
 
 ## Planned
 
@@ -27,20 +47,26 @@ A [Dalamud](https://github.com/goatcorp/Dalamud) plugin for FINAL FANTASY XIV. Y
 
 - `/errands` opens the window
 - `/errands <link>` imports a look
+- Drag the window by its title or its frame, and pull at the lower right corner to change its size. A right click on the frame opens a menu.
 
 The plugin asks Eorzea Collection once for each link you paste, the way a browser does. If the site still turns it away, it asks you to copy the page in your browser. It only reads your clipboard when you press **Paste**, and
 while it waits for that page.
 
 ## For developers
 
+`python tools/make_art.py` cuts the design of the window, `design/window.png`, into the parts the plugin draws.
+
 `dotnet build TailorsErrands.slnx` builds the plugin and needs the .NET 10 SDK. `dotnet run -c Release` in `tools/Checks` tests the reading and
-matching with the files of the installed game, without starting it. `dotnet run -c Release -- <output folder>` in `tools/Preview` draws the window to PNG files,
-with the looks saved in the plugin's settings and made-up belongings.
+matching with the files of the installed game, without starting it, and the steps for a glamour plate with a stand-in for the game's windows.
+`dotnet run -c Release -- <output folder> [size]` in `tools/Preview` draws the window to PNG files, with the looks saved in the plugin's settings and made-up belongings,
+tries the clicks that remove pieces from a look, those that make one in the atelier, and what the mouse does with the character, and reports texts that run into each other. Try a small size too, such as `0.45`. With `none` as the folder it only reports.
 
 ## Credits
 
 - [Eorzea Collection](https://ffxiv.eorzeacollection.com): the looks, by the players who made them.
 - [Glamaholic](https://github.com/caitlyn-gg/Glamaholic): showed where the site offers a glamour as data, in which layout, and how to ask for it.
 - [CopyGlamour](https://github.com/aryvector/CopyGlamour): showed the layout of a copied page, and how the game marks the pieces of an outfit in the glamour dresser.
+- [Ktisis](https://github.com/ktisis-tools/Ktisis) (GPL-3.0): its pose preview showed how to have the game draw a character for a plugin.
+- [Fira Sans Condensed](https://github.com/mozilla/Fira) (OFL-1.1): the letters in the window.
 - [FFXIVClientStructs](https://github.com/aers/FFXIVClientStructs): the layout of the game's memory, including the record of its item search.
 - [LuminaSupplemental](https://github.com/Critical-Impact/LuminaSupplemental) (GPL-3.0): the list of items sold in the online store, in `store-items.json`. The events are read from the game.

@@ -46,6 +46,39 @@ public enum Having
     Ready,
 }
 
+public enum Freshness
+{
+    Never,
+
+    /// <summary>Read in an earlier session. The player may have changed it since, with the plugin off.</summary>
+    Earlier,
+
+    /// <summary>Read since the character logged in, and followed from then on.</summary>
+    Current,
+}
+
+/// <summary>A storage that the game only shows once the player opened it.</summary>
+/// <param name="Name">The retainer's name, or empty.</param>
+/// <param name="Read">When it was last read, if that is known.</param>
+public sealed record Source(Storage Storage, string Name, Freshness Freshness, DateTime? Read, int Items)
+{
+    public string Title => this.Storage switch
+    {
+        Storage.GlamourDresser => "Glamour dresser",
+        Storage.Armoire => "Armoire",
+        Storage.Saddlebag => "Saddlebag",
+        _ => this.Name.Length > 0 ? $"Retainer {this.Name}" : "Retainer",
+    };
+
+    /// <summary>What the player can do to have it read.</summary>
+    public string HowTo => this.Storage switch
+    {
+        Storage.GlamourDresser or Storage.Armoire => "Open it, for example in an inn room.",
+        Storage.Saddlebag => "Press Sync outside of duties, or open it yourself.",
+        _ => "Call this retainer at a summoning bell.",
+    };
+}
+
 /// <summary>What a character has, and where. Knows nothing about the game's memory, see <see cref="OwnedItems"/> for that.</summary>
 public sealed class Belongings
 {
@@ -56,8 +89,21 @@ public sealed class Belongings
     private readonly Dictionary<uint, SortedSet<Place>> places = [];
     private readonly HashSet<(PieceKind Kind, uint Id)> unlocked = [];
 
-    /// <summary>Storages the game has not shown yet on this character, so a missing piece may be in there.</summary>
-    public List<string> NotSeen { get; } = [];
+    /// <summary>Glamour dresser, armoire, saddlebag and every retainer.</summary>
+    public List<Source> Sources { get; } = [];
+
+    /// <summary>One line about how far the sync is. A missing piece may be in a storage that was never read.</summary>
+    public string SyncState
+    {
+        get
+        {
+            var current = this.Sources.Count(source => source.Freshness == Freshness.Current);
+            if (current == this.Sources.Count)
+                return "Everything is up to date.";
+            var never = this.Sources.Where(source => source.Freshness == Freshness.Never).Select(source => source.Title).ToList();
+            return $"{current} of {this.Sources.Count} up to date.{(never.Count > 0 ? $" Never read: {string.Join(", ", never)}." : "")}";
+        }
+    }
 
     public int Items => this.places.Count;
 
@@ -69,16 +115,6 @@ public sealed class Belongings
         >= Collectable => item - Collectable,
         _ => item,
     };
-
-    /// <summary>The numbers of the bits that are set, lowest first.</summary>
-    public static IEnumerable<uint> BitsOf(uint[] words)
-    {
-        for (var i = 0; i < words.Length * 32; i++)
-        {
-            if ((words[i / 32] >> (i % 32) & 1) != 0)
-                yield return (uint)i;
-        }
-    }
 
     public void Add(uint item, Place place)
     {
@@ -93,16 +129,16 @@ public sealed class Belongings
     public void AddUnlocked(PieceKind kind, uint id) => this.unlocked.Add((kind, id));
 
     /// <param name="unlockItem">The item that unlocks this facewear or accessory, 0 if there is none or it is not known yet.</param>
-    public (Having Having, string Where) Of(LookPiece piece, uint unlockItem)
+    public (Having Having, string Where) Of(PieceKind kind, uint id, uint unlockItem)
     {
-        if (this.unlocked.Contains((piece.Kind, piece.Id)))
+        if (this.unlocked.Contains((kind, id)))
             return (Having.Ready, "Unlocked");
-        var item = piece.Kind == PieceKind.Gear ? piece.Id : piece.Kind == PieceKind.Unknown ? 0 : unlockItem;
+        var item = kind == PieceKind.Gear ? id : kind == PieceKind.Unknown ? 0 : unlockItem;
         if (!this.places.TryGetValue(item, out var known))
             return (Having.Missing, "Missing");
 
         var where = string.Join(", ", known);
-        if (piece.Kind != PieceKind.Gear)
+        if (kind != PieceKind.Gear)
             return (Having.ToUnlock, $"Use the item that unlocks it: {where}");
         var having = known.Min.Storage switch
         {

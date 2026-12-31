@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Numerics;
+using System.Threading.Tasks;
 using Dalamud.Bindings.ImGui;
 
 /// <summary>Draws what ImGui made to a PNG file. The same as in Island Steward.</summary>
@@ -50,7 +51,13 @@ internal static unsafe class Renderer
             var x1 = (int)Math.Min(Math.Min(width, clip.Z), MathF.Ceiling(Math.Max(a.Pos.X, Math.Max(b.Pos.X, c.Pos.X))));
             var y0 = (int)Math.Max(Math.Max(0, clip.Y), MathF.Floor(Math.Min(a.Pos.Y, Math.Min(b.Pos.Y, c.Pos.Y))));
             var y1 = (int)Math.Min(Math.Min(height, clip.W), MathF.Ceiling(Math.Max(a.Pos.Y, Math.Max(b.Pos.Y, c.Pos.Y))));
-            for (var y = y0; y < y1; y++)
+            if ((x1 - x0) * (y1 - y0) > 5000)
+                Parallel.For(y0, y1, Row);
+            else
+                for (var y = y0; y < y1; y++)
+                    Row(y);
+
+            void Row(int y)
             {
                 for (var x = x0; x < x1; x++)
                 {

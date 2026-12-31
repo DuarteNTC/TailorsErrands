@@ -1,56 +1,97 @@
 using System;
-using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Numerics;
-using System.Threading.Tasks;
 using Dalamud.Bindings.ImGui;
-using Dalamud.Interface;
-using Dalamud.Interface.Colors;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
 using Dalamud.Interface.Windowing;
 using Dalamud.Utility;
-using Lumina.Excel.Sheets;
+using TailorsErrands.Character;
 using TailorsErrands.Looks;
 using TailorsErrands.Owned;
 
 namespace TailorsErrands.Windows;
 
+/// <summary>The window. Its picture is design/window.png, and everything that does not change is drawn from there, see <see cref="Art"/>.</summary>
 public sealed class MainWindow : Window
 {
+    public const string Site = "https://ffxiv.eorzeacollection.com/glamours";
+    private const float Smallest = 0.45f;
+
+    // The page draws what a window normally has. The wheel turns pages and zooms the character.
+    private const ImGuiWindowFlags Bare = ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse
+        | ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoResize;
+
     private readonly Configuration configuration;
     private readonly LookImporter importer;
-    private readonly Dictionary<(PieceKind Kind, uint Id), (string Name, uint Icon)> shown = [];
+    private readonly Stage stage;
+    private readonly PieceList pieces;
+    private readonly PlateView plates;
+    private readonly LookPictures pictures;
+    private readonly Catalog catalog;
+    private readonly LookView lookView;
+    private readonly ExportView export;
+    private readonly Atelier atelier;
+    private readonly AtelierView atelierView;
+    private readonly IPlayer player;
 
-    private readonly Func<ItemTags> createTags;
-    private readonly Func<Belongings?> readBelongings;
-
-    private Task<ItemTags>? tags;
     private Belongings? belongings;
     private long nextReading;
     private bool readingFailed;
+    private bool showSync;
     private string input = string.Empty;
-    private int selected;
+    private Look? open; // null while the catalog is shown
+    private bool inAtelier;
     private long nextClipboardCheck;
+    private float scale;
+    private bool moving;
+    private float? pulledFrom; // how far the mouse was from the corner of the window when it took hold of it
+    private bool wantsLink;
 
-    public MainWindow(Configuration configuration, LookImporter importer, Func<ItemTags> createTags, Func<Belongings?> readBelongings)
-        : base("Tailor's Errands###TailorsErrandsMain")
+    public MainWindow(Configuration configuration, LookImporter importer, Stage stage, PieceList pieces, PlateView plates, LookPictures pictures, CardPhotos photos,
+        ICharacterPreview preview, IPlayer player, Func<Wardrobe> createWardrobe, EnglishNames names)
+        : base("Tailor's Errands###TailorsErrandsMain", Bare)
     {
         this.configuration = configuration;
         this.importer = importer;
-        this.createTags = createTags;
-        this.readBelongings = readBelongings;
-        this.Size = new Vector2(520, 560);
-        this.SizeCondition = ImGuiCond.FirstUseEver;
-        this.SizeConstraints = new WindowSizeConstraints
-        {
-            MinimumSize = new Vector2(380, 260),
-            MaximumSize = new Vector2(float.MaxValue, float.MaxValue),
-        };
+        this.stage = stage;
+        this.pieces = pieces;
+        this.plates = plates;
+        this.pictures = pictures;
+        this.catalog = new Catalog(stage, pieces, pictures, photos);
+        this.export = new ExportView(stage, names.OfDye);
+        var box = new CharacterBox(stage, pieces, preview);
+        this.lookView = new LookView(stage, pieces, box, plates, this.export);
+        this.atelier = new Atelier(names.Of);
+        this.atelier.Changed += this.OnAtelierChanged;
+        this.atelierView = new AtelierView(stage, pieces, box, this.atelier, new GarmentPicker(stage, pieces), new DyePicker(stage), createWardrobe, player.Worn, configuration.Save);
+        this.player = player;
+        this.SizeCondition = ImGuiCond.Always;
+        this.AllowBackgroundBlur = false; // it would blur the corners the window does not have
     }
 
-    // Reading the tags takes a moment, so it happens in the background and only once the window is used.
-    public override void OnOpen() => this.tags ??= Task.Run(this.CreateTags);
+    /// <summary>Makes way while the game asks about a glamour plate, because our window is always in front of those of the game.</summary>
+    public override bool DrawConditions() => !this.plates.IsAsked;
+
+    public override void PreDraw()
+    {
+        var screen = ImGui.GetMainViewport().Size;
+        var largest = MathF.Max(Smallest, MathF.Min(screen.X / Art.Size.X, screen.Y / Art.Size.Y));
+        if (this.scale == 0)
+            this.scale = this.configuration.WindowScale > 0 ? this.configuration.WindowScale : 0.72f * largest;
+        this.scale = Math.Clamp(this.scale, Smallest, MathF.Max(largest, 1));
+        this.Size = Art.Size * this.scale / ImGuiHelpers.GlobalScale;
+
+        // Clicks next to the outline of the window belong to the game.
+        var free = !ImGui.IsMouseDown(ImGuiMouseButton.Left) && !ImGui.IsMouseDown(ImGuiMouseButton.Right) && !this.stage.Covers(ImGui.GetMousePos());
+        this.Flags = free ? Bare | ImGuiWindowFlags.NoMouseInputs : Bare;
+        Ink.Push(this.scale);
+    }
+
+    public override void PostDraw() => Ink.Pop();
+
+    public override void OnOpen() => this.pieces.LoadTags();
 
     public void OpenWith(string text)
     {
@@ -62,119 +103,191 @@ public sealed class MainWindow : Window
     {
         if (this.importer.Collect() is { } look)
         {
-            if (look.Link.Length > 0)
-                this.configuration.Looks.RemoveAll(known => known.Link == look.Link); // imported again
+            foreach (var known in this.configuration.Looks.Where(known => look.Link.Length > 0 && known.Link == look.Link).ToList())
+            {
+                look.RemoveLike(known); // imported again
+                this.Remove(known);
+            }
+
             this.configuration.Looks.Insert(0, look);
             this.configuration.Save();
-            this.selected = 0;
+            this.open = look;
+            this.showSync = this.inAtelier = false;
             this.input = string.Empty;
         }
 
+        this.ReadBelongings();
+        if (!this.stage.Begin(this.scale, this.pulledFrom != null))
+            return;
+
+        // What the clicks below change is drawn in the next frame, so everything here is on the page it belongs to.
+        this.showSync &= this.belongings != null;
+        var (sync, atelier) = (this.showSync, this.inAtelier);
+        this.stage.Page(atelier && !sync);
+        this.DrawMedals();
         this.DrawImport();
-        ImGui.Separator();
-        this.DrawLook();
+        this.DrawSync();
+        var note = this.importer.Busy || this.importer.Message.Length > 0 || this.importer.WaitsForPage != null || (this.configuration.Looks.Count == 0 && !this.showSync && !this.inAtelier);
+        using (ImRaii.Disabled(note))
+            this.DrawPage(sync, atelier);
+        if (note)
+            this.DrawNote(atelier && !sync ? 540 : 356);
+        this.DrawCorner();
+        this.MoveWindow();
+    }
+
+    private void DrawPage(bool sync, bool atelier)
+    {
+        if (sync)
+        {
+            var x = 241f;
+            if (this.stage.Button(atelier ? "‹ Atelier" : this.open == null ? "‹ Catalog" : "‹ Look", true, ref x, 283))
+                this.showSync = false;
+            this.stage.Write("Where your things are", Style.Title, Ink.Dark, x + 10, 290);
+            this.DrawSources();
+        }
+        else if (atelier)
+        {
+            var choice = this.atelierView.DrawButtons();
+            this.atelierView.Draw();
+            if (choice == AtelierView.Choice.Stay)
+                return;
+            this.inAtelier = false;
+            this.open = choice == AtelierView.Choice.Back ? null : this.atelier.CopyOf ?? this.atelier.Look;
+            if (choice == AtelierView.Choice.Export)
+                this.export.Open(this.atelier.Look);
+        }
+        else if (this.open is { } look)
+        {
+            var choice = this.lookView.DrawButtons(look);
+            var changed = this.lookView.Draw(look);
+            if (choice == LookView.Choice.Remove)
+                this.Remove(look);
+            if (changed || choice == LookView.Choice.Remove)
+                this.configuration.Save();
+            if (choice == LookView.Choice.Edit)
+            {
+                this.atelier.Open(look);
+                this.inAtelier = true;
+            }
+
+            if (choice != LookView.Choice.Stay)
+                this.open = null;
+        }
+        else
+        {
+            this.catalog.DrawSearch(this.configuration.Looks);
+            this.open = this.catalog.Draw(this.configuration.Looks);
+        }
+    }
+
+    private void Remove(Look look)
+    {
+        this.configuration.Looks.Remove(look);
+        this.pictures.Delete(look.Picture);
+        if (this.atelier.Look == look)
+            this.atelier.Begin();
+    }
+
+    // A look belongs to the catalog from its first piece on.
+    private void OnAtelierChanged(Look look)
+    {
+        if (look.Pieces.Count == 0)
+            this.configuration.Looks.Remove(look);
+        else if (!this.configuration.Looks.Contains(look))
+            this.configuration.Looks.Insert(0, look);
+        this.pictures.Delete(look.Picture); // the next one is taken once the player is done
+        look.Picture = string.Empty;
+        this.configuration.Save();
+    }
+
+    // The ways to the two parts of the book. The one that is not open lies in the shade.
+    private void DrawMedals()
+    {
+        const float Left = 95, Side = 107;
+        if (this.stage.PageButton("hanger", Left, 245, Side, Side, "Your looks", this.inAtelier))
+        {
+            this.inAtelier = this.showSync = false;
+            this.open = null;
+        }
+
+        if (this.stage.PageButton("scissors", Left, 388, Side, Side, "Atelier: make a look of your own\nfrom every piece in the game", !this.inAtelier))
+        {
+            this.inAtelier = true;
+            this.showSync = false;
+        }
     }
 
     private void DrawImport()
     {
-        var spacing = ImGui.GetStyle().ItemSpacing.X;
-        var buttons = ImGui.CalcTextSize("Paste").X + ImGui.CalcTextSize("Import").X + (4 * ImGui.GetStyle().FramePadding.X) + (2 * spacing);
-        using (ImRaii.Disabled(this.importer.Busy))
+        using var disabled = ImRaii.Disabled(this.importer.Busy);
+        if (this.wantsLink)
+            ImGui.SetKeyboardFocusHere();
+        this.wantsLink = false;
+        var entered = this.stage.Field("##link", Style.Link, "Link of a glamour on Eorzea Collection", Ink.Link, ref this.input, 512, 287.5f, 191, 1050, ImGuiInputTextFlags.EnterReturnsTrue);
+        if (this.stage.PageButton("paste", 1097, 79, 134, 61, "Takes the link you copied, or a look a friend sent you as text,\nor a whole page copied with Ctrl+A and Ctrl+C."))
+            this.importer.Take(ImGui.GetClipboardText() ?? string.Empty);
+        if (this.stage.PageButton("import", 1250, 80, 131, 60, "Takes the link you typed in the line below."))
         {
-            ImGui.SetNextItemWidth(-buttons);
-            var entered = ImGui.InputTextWithHint("##link", "Link of a glamour on Eorzea Collection", ref this.input, 512, ImGuiInputTextFlags.EnterReturnsTrue);
-            ImGui.SameLine();
-            if (ImGui.Button("Paste"))
-                this.importer.Take(ImGui.GetClipboardText() ?? string.Empty);
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("Takes the link you copied, or a whole page copied with Ctrl+A and Ctrl+C.");
-            ImGui.SameLine();
-            using (ImRaii.Disabled(this.input.Length == 0))
-                entered |= ImGui.Button("Import");
-            if (entered && this.input.Length > 0)
-                this.importer.Take(this.input);
+            entered = true;
+            this.wantsLink = this.input.Length == 0;
+        }
+
+        if (entered && this.input.Length > 0)
+            this.importer.Take(this.input);
+    }
+
+    // A slip of paper pinned on the page.
+    private void DrawNote(float left)
+    {
+        const float Top = 430, Width = 560, Height = 262;
+        var middle = left + (Width / 2);
+        // The lists on the page are windows of their own, and those are in front of what is drawn on the page. So this is one too, and as the last one it is on top.
+        ImGui.SetCursorScreenPos(this.stage.At(left, Top));
+        using var slip = ImRaii.Child("note", new Vector2(Width, Height) * this.stage.Scale, false, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse);
+        if (!slip)
+            return;
+        this.stage.Part("note", left, Top);
+        var waiting = this.importer.WaitsForPage;
+        var text = this.importer.Busy ? "Reading the look..."
+            : waiting != null ? $"{this.importer.Message} You can still get it: open the page, press Ctrl+A and then Ctrl+C. The look shows up here by itself."
+            : this.importer.Message.Length > 0 ? this.importer.Message
+            : "Find a look you like on Eorzea Collection, copy its link and press Paste. Or make one of your own.";
+        var lines = this.stage.Wrap(text, Style.Field, 480);
+        var baseline = Top + (this.importer.Busy ? 142 : 116) - ((lines.Count - 1) * 14);
+        foreach (var line in lines)
+        {
+            this.stage.Write(line, Style.Field, Ink.Dark, middle - (this.stage.WidthOf(line, Style.Field) / 2), baseline);
+            baseline += 28;
         }
 
         if (this.importer.Busy)
-            ImGui.TextUnformatted("Reading the look...");
-        if (this.importer.Message.Length > 0)
+            return;
+        var (first, second) = waiting != null ? ("Open the page", "Cancel") : this.importer.Message.Length > 0 ? ("OK", "") : ("Open Eorzea Collection", "Make my own");
+        var width = this.stage.WidthOf(first, Style.Status) + 46 + (second.Length > 0 ? this.stage.WidthOf(second, Style.Status) + 52 : 0);
+        var x = middle - (width / 2);
+        if (this.stage.Button(first, true, ref x, Top + 206))
         {
-            using (ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudOrange))
-                ImGui.TextWrapped(this.importer.Message);
+            if (waiting != null)
+                Util.OpenLink(waiting.Value.Page);
+            else if (this.importer.Message.Length > 0)
+                this.importer.StopWaiting();
+            else
+                Util.OpenLink(Site);
         }
 
-        if (this.importer.WaitsForPage is { } link)
-            this.DrawWaiting(link);
-    }
-
-    // The clipboard is only read while the player was asked to copy the page.
-    private void DrawWaiting(LookLink link)
-    {
-        ImGui.TextWrapped("You can still get it: open the page, press Ctrl+A and then Ctrl+C. The look shows up here by itself.");
-        if (ImGui.Button("Open the page"))
-            Util.OpenLink(link.Page);
-        ImGui.SameLine();
-        if (ImGui.Button("Cancel"))
+        if (second.Length > 0 && this.stage.Button(second, false, ref x, Top + 206))
         {
+            this.inAtelier = waiting == null;
             this.importer.StopWaiting();
             return;
         }
 
-        if (Environment.TickCount64 < this.nextClipboardCheck)
+        // The clipboard is only read while the player was asked to copy the page.
+        if (waiting == null || Environment.TickCount64 < this.nextClipboardCheck)
             return;
         this.nextClipboardCheck = Environment.TickCount64 + 500;
         this.importer.TakePage(ImGui.GetClipboardText() ?? string.Empty);
-    }
-
-    private void DrawLook()
-    {
-        var looks = this.configuration.Looks;
-        if (looks.Count == 0)
-        {
-            ImGui.TextWrapped("Find a look you like on Eorzea Collection, copy its link and press Paste.");
-            return;
-        }
-
-        this.selected = Math.Clamp(this.selected, 0, looks.Count - 1);
-        ImGui.SetNextItemWidth(-1);
-        using (var combo = ImRaii.Combo("##looks", TitleOf(looks[this.selected])))
-        {
-            if (combo)
-            {
-                for (var i = 0; i < looks.Count; i++)
-                {
-                    using var id = ImRaii.PushId(i);
-                    if (ImGui.Selectable(TitleOf(looks[i]), i == this.selected))
-                        this.selected = i;
-                }
-            }
-        }
-
-        var look = looks[this.selected];
-        if (look.Link.Length > 0)
-        {
-            if (ImGui.Button("Open the page##look"))
-                Util.OpenLink(look.Link);
-            ImGui.SameLine();
-        }
-
-        var mayRemove = ImGui.GetIO().KeyCtrl;
-        using (ImRaii.Disabled(!mayRemove))
-        {
-            if (ImGui.Button("Remove"))
-            {
-                looks.RemoveAt(this.selected);
-                this.configuration.Save();
-                return;
-            }
-        }
-
-        if (!mayRemove && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip("Hold Ctrl to remove this look.");
-
-        this.ReadBelongings();
-        this.DrawSummary(look);
-        this.DrawPieces(look);
     }
 
     // Once a second is enough to follow what the player moves around.
@@ -185,194 +298,151 @@ public sealed class MainWindow : Window
         this.nextReading = Environment.TickCount64 + 1000;
         try
         {
-            this.belongings = this.readBelongings();
+            this.belongings = this.player.Read();
+            this.pieces.Belongings = this.belongings;
+            this.pieces.Wearer = this.player.Wearer();
         }
         catch (Exception ex)
         {
             Plugin.Log.Error(ex, "Could not read what the player owns");
             this.belongings = null;
+            this.pieces.Belongings = null;
             this.readingFailed = true;
         }
     }
 
-    private void DrawSummary(Look look)
+    private void DrawSync()
     {
-        if (this.belongings == null)
+        const float Left = 445.5f, Baseline = 242;
+        if (this.stage.PageButton("sync", 243, 211, 132, 46, "Reads everything you own again and shows\nwhat still has to be opened. Opens your saddlebag\nfor a moment if it was not read since you logged in.")
+            && this.belongings != null)
         {
-            ImGui.TextDisabled(this.readingFailed ? "Could not read what you own. The game may have been updated." : "Log in to see what you already own.");
-            return;
+            this.showSync = true;
+            this.nextReading = 0;
+            if (this.belongings.Sources.Any(source => source is { Storage: Storage.Saddlebag, Freshness: not Freshness.Current }))
+                this.player.OpenSaddlebag();
         }
 
-        var all = look.Pieces.Count(piece => piece.Kind != PieceKind.Unknown);
-        var have = look.Pieces.Count(piece => this.Owned(piece).Having > Having.Missing);
-        var ready = look.Pieces.Count(piece => this.Owned(piece).Having == Having.Ready);
-        var text = have == all && all > 0 ? "You have every piece" : $"You have {have} of {all} pieces";
-        using (ImRaii.PushColor(ImGuiCol.PlotHistogram, new Vector4(0.20f, 0.45f, 0.25f, 1)))
-            ImGui.ProgressBar(all == 0 ? 0 : have / (float)all, new Vector2(-1, 0), text);
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip($"{ready} can go on a glamour plate right away.");
-
-        if (this.belongings.NotSeen.Count > 0)
+        var end = this.showSync ? 1021 : this.inAtelier ? 1335 : this.open != null ? 1021 : this.catalog.DrawPages();
+        var (mark, state) = this.belongings switch
         {
-            using (ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudGrey))
-                ImGui.TextWrapped($"Not checked yet: {string.Join(", ", this.belongings.NotSeen)}. Open them once and they count from then on.");
-        }
-    }
-
-    private (Having Having, string Where) Owned(LookPiece piece)
-    {
-        var unlockItem = this.tags is { IsCompletedSuccessfully: true } tags ? tags.Result.UnlockItem(piece.Kind, piece.Id) : 0;
-        return this.belongings!.Of(piece, unlockItem);
-    }
-
-    private void DrawPieces(Look look)
-    {
-        using var table = ImRaii.Table("pieces", 2, ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.BordersInnerH);
-        if (!table)
-            return;
-
-        var iconSize = new Vector2(40 * ImGuiHelpers.GlobalScale);
-        ImGui.TableSetupColumn("##icon", ImGuiTableColumnFlags.WidthFixed, iconSize.X);
-        ImGui.TableSetupColumn("##piece", ImGuiTableColumnFlags.WidthStretch);
-        foreach (var piece in look.Pieces)
-        {
-            ImGui.TableNextRow();
-            ImGui.TableNextColumn();
-            var (name, icon) = this.Shown(piece);
-            if (icon != 0)
-                ImGui.Image(Plugin.TextureProvider.GetFromGameIcon(icon).GetWrapOrEmpty().Handle, iconSize);
-            else
-                ImGui.Dummy(iconSize);
-
-            ImGui.TableNextColumn();
-            if (piece.Kind == PieceKind.Unknown)
-            {
-                using (ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudOrange))
-                    ImGui.TextWrapped($"{name} (not found in the game)");
-            }
-            else
-            {
-                ImGui.TextWrapped(name);
-            }
-
-            if (this.belongings != null && piece.Kind != PieceKind.Unknown)
-                this.DrawOwned(piece);
-            this.DrawTagsAndDyes(piece);
-        }
-    }
-
-    private void DrawOwned(LookPiece piece)
-    {
-        var (having, where) = this.Owned(piece);
-        var (icon, colour) = having switch
-        {
-            Having.Ready => (FontAwesomeIcon.Check, ImGuiColors.HealerGreen),
-            Having.Missing => (FontAwesomeIcon.Times, ImGuiColors.DalamudGrey),
-            _ => (FontAwesomeIcon.Check, ImGuiColors.DalamudYellow),
+            null when this.readingFailed => ("mark-none", "Could not read what you own. The game may have been updated."),
+            null => ("mark-wait", "Log in to see what you already own."),
+            { } known when known.Sources.All(source => source.Freshness == Freshness.Current) => ("mark-good", known.SyncState),
+            { } known => ("mark-old", known.SyncState),
         };
-        using var text = ImRaii.PushColor(ImGuiCol.Text, colour);
-        using (Plugin.PluginInterface.UiBuilder.IconFontHandle.Push())
-            ImGui.TextUnformatted(icon.ToIconString());
-        ImGui.SameLine();
-        ImGui.TextWrapped(where);
+        this.stage.Part(mark);
+        var fitting = this.stage.Fit(state, Style.Status, end - Left - 10);
+        this.stage.Write(fitting, Style.Status, Ink.Dark, Left, Baseline);
+        if (fitting != state && this.stage.Points(Left, 216, end - Left - 10, 36))
+            this.stage.Tooltip(state);
     }
 
-    private void DrawTagsAndDyes(LookPiece piece)
+    private void DrawSources()
     {
-        // Side by side while there is room.
-        var first = true;
-        var end = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
-        void Place(float width)
+        const float Left = 243, Top = 326, Width = 790, Row = 62;
+        ImGui.SetCursorScreenPos(this.stage.At(Left, Top));
+        using var list = ImRaii.Child("sources", new Vector2(Width, 584) * this.stage.Scale);
+        if (!list)
+            return;
+        var start = this.stage.From(ImGui.GetCursorScreenPos());
+        var end = start.X + Width - (ImGui.GetScrollMaxY() > 0 ? 18 : 0);
+        var y = start.Y;
+        Source("Inventory, armoury chest and what you wear", Freshness.Current, "Always up to date");
+        foreach (var source in this.belongings!.Sources)
         {
-            if (!first && ImGui.GetItemRectMax().X + ImGui.GetStyle().ItemSpacing.X + width <= end)
-                ImGui.SameLine();
-            first = false;
+            var read = source.Read is { } time ? $"Read {time.ToLocalTime().ToString("MMM d, HH:mm", CultureInfo.InvariantCulture)}" : "Read before";
+            Source(source.Title, source.Freshness, source.Freshness switch
+            {
+                Freshness.Current => $"Up to date, {source.Items} different items",
+                Freshness.Earlier => $"{read}. {source.HowTo}",
+                _ => $"Never read. {source.HowTo}",
+            });
         }
 
-        if (this.tags is { IsCompletedSuccessfully: true } tags)
+        ImGui.SetCursorScreenPos(this.stage.At(start.X, start.Y));
+        ImGui.Dummy(new Vector2(1, (y - start.Y) * this.stage.Scale));
+
+        void Source(string title, Freshness freshness, string state)
         {
-            var (onlineStore, name, seasonal) = tags.Result.Of(piece.Kind, piece.Id);
-            if (onlineStore)
-                DrawTag("Online Store", new Vector4(0.62f, 0.30f, 0.12f, 1), "Sold on the FINAL FANTASY XIV Online Store for real money.");
-            if (name != null)
+            if (y > start.Y)
+                this.stage.Wide("line", start.X, y - 6, end - start.X, 30);
+            this.stage.Part(freshness switch { Freshness.Current => "mark-good", Freshness.Earlier => "mark-old", _ => "mark-none" }, start.X + 2, y + 13);
+            this.stage.Write(this.stage.Fit(title, Style.Title, end - start.X - 60), Style.Title, Ink.Dark, start.X + 52, y + 28);
+            this.stage.Write(this.stage.Fit(state, Style.Detail, end - start.X - 60), Style.Detail, freshness == Freshness.Current ? Ink.Good : Ink.Soft, start.X + 52, y + 50);
+            y += Row;
+        }
+    }
+
+    // The cross, the corner that changes the size, and the menu.
+    private void DrawCorner()
+    {
+        if (this.stage.PageButton("close", 1393, 55, 40, 40, string.Empty))
+            this.IsOpen = false;
+
+        if (!this.configuration.Locked)
+        {
+            var (_, hovered, held) = this.stage.Area("size", 1436, 912, 56, 62);
+            if (hovered || held)
+                ImGui.SetMouseCursor(ImGuiMouseCursor.ResizeNwse);
+            if (hovered && !held)
+                this.stage.Tooltip("Pull to change the size");
+            var reach = (ImGui.GetMousePos() - ImGui.GetWindowPos()) / Art.Size;
+            if (held)
             {
-                var when = name.Length > 0 ? $"From an event: {name}." : "From an event.";
-                DrawTag(seasonal ? "Seasonal event" : "Special event", new Vector4(0.12f, 0.42f, 0.40f, 1), when);
+                this.pulledFrom ??= ((reach.X + reach.Y) / 2) - this.scale;
+                this.scale = ((reach.X + reach.Y) / 2) - this.pulledFrom.Value;
+            }
+            else if (this.pulledFrom != null)
+            {
+                this.pulledFrom = null;
+                this.KeepSize(this.scale);
             }
         }
 
-        foreach (var dye in piece.Dyes)
+        if (ImGui.IsMouseClicked(ImGuiMouseButton.Right) && this.OnFrame())
+            ImGui.OpenPopup("menu");
+        using var padding = ImRaii.PushStyle(ImGuiStyleVar.WindowPadding, new Vector2(12, 10) * this.stage.Scale);
+        using var menu = ImRaii.Popup("menu");
+        if (!menu)
+            return;
+        if (ImGui.MenuItem("Open Eorzea Collection"))
+            Util.OpenLink(Site);
+        ImGui.Separator();
+        foreach (var (name, size) in (ReadOnlySpan<(string, float)>)[("Small", 0.6f), ("Medium", 0.75f), ("As large as the design", 1)])
         {
-            if (dye == 0 || !Plugin.DataManager.GetExcelSheet<Stain>().TryGetRow(dye, out var stain))
-                continue;
-
-            // The sheet has the colour as 0xRRGGBB.
-            var text = stain.Name.ToString();
-            var colour = new Vector4(((stain.Color >> 16) & 255) / 255f, ((stain.Color >> 8) & 255) / 255f, (stain.Color & 255) / 255f, 1);
-            var size = new Vector2(ImGui.GetTextLineHeight());
-            Place(size.X + ImGui.GetStyle().ItemSpacing.X + ImGui.CalcTextSize(text).X);
-            using var group = ImRaii.Group();
-            var corner = ImGui.GetCursorScreenPos();
-            ImGui.GetWindowDrawList().AddRectFilled(corner, corner + size, ImGui.GetColorU32(colour), 3 * ImGuiHelpers.GlobalScale);
-            ImGui.Dummy(size);
-            ImGui.SameLine();
-            ImGui.TextUnformatted(text);
+            if (ImGui.MenuItem(name, string.Empty, MathF.Abs(this.scale - size) < 0.005f))
+                this.KeepSize(size);
         }
 
-        void DrawTag(string text, Vector4 colour, string tooltip)
+        ImGui.Separator();
+        if (ImGui.MenuItem("Lock position and size", string.Empty, this.configuration.Locked))
         {
-            var padding = new Vector2(5 * ImGuiHelpers.GlobalScale, 0);
-            var size = ImGui.CalcTextSize(text) + (2 * padding);
-            Place(size.X);
-            var corner = ImGui.GetCursorScreenPos();
-            ImGui.Dummy(size);
-            ImGui.GetWindowDrawList().AddRectFilled(corner, corner + size, ImGui.GetColorU32(colour), 4 * ImGuiHelpers.GlobalScale);
-            ImGui.GetWindowDrawList().AddText(corner + padding, ImGui.GetColorU32(Vector4.One), text);
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip(tooltip);
-        }
-
-        if (piece.UnknownDyes.Count > 0)
-        {
-            using (ImRaii.PushColor(ImGuiCol.Text, ImGuiColors.DalamudOrange))
-                ImGui.TextWrapped($"Unknown dye: {string.Join(", ", piece.UnknownDyes)}");
+            this.configuration.Locked = !this.configuration.Locked;
+            this.configuration.Save();
         }
     }
 
-    private ItemTags CreateTags()
+    private void KeepSize(float size)
     {
-        try
-        {
-            return this.createTags();
-        }
-        catch (Exception ex)
-        {
-            Plugin.Log.Error(ex, "Could not read which items come from events and the online store");
-            throw;
-        }
+        this.scale = this.configuration.WindowScale = size;
+        this.configuration.Save();
     }
 
-    /// <summary>Name in the player's language, and the icon.</summary>
-    private (string Name, uint Icon) Shown(LookPiece piece)
+    // The window can be taken anywhere next to what reacts to the mouse.
+    private void MoveWindow()
     {
-        if (piece.Kind == PieceKind.Unknown)
-            return (piece.Name, 0);
-        if (this.shown.TryGetValue((piece.Kind, piece.Id), out var known))
-            return known;
+        if (!ImGui.IsMouseDown(ImGuiMouseButton.Left))
+            this.moving = false;
+        else if (ImGui.IsMouseClicked(ImGuiMouseButton.Left) && this.OnFrame() && !this.configuration.Locked)
+            this.moving = true;
+        if (this.moving)
+            ImGui.SetWindowPos(ImGui.GetWindowPos() + ImGui.GetIO().MouseDelta);
 
-        var (name, icon) = piece.Kind switch
-        {
-            PieceKind.Gear when Plugin.DataManager.GetExcelSheet<Item>().TryGetRow(piece.Id, out var item) => (item.Name.ToString(), (uint)item.Icon),
-            PieceKind.Facewear when Plugin.DataManager.GetExcelSheet<Glasses>().TryGetRow(piece.Id, out var glasses) => (glasses.Name.ToString(), (uint)glasses.Icon),
-            PieceKind.FashionAccessory when Plugin.DataManager.GetExcelSheet<Ornament>().TryGetRow(piece.Id, out var ornament) => (ornament.Singular.ToString(), (uint)ornament.Icon),
-            _ => (piece.Name, 0u),
-        };
-        return this.shown[(piece.Kind, piece.Id)] = (name.Length > 0 ? name : piece.Name, icon);
+        var mouse = this.stage.From(ImGui.GetMousePos());
+        if (!this.moving && this.OnFrame() && mouse is { X: > 440 and < 940, Y: > 30 and < 145 })
+            this.stage.Tooltip("Drag to move the window, right click for more");
     }
 
-    private static string TitleOf(Look look)
-    {
-        var title = look.Title.Length > 0 ? look.Title : $"Look of {look.Added.ToLocalTime():g}";
-        return look.Author.Length > 0 ? $"{title}, by {look.Author}" : title;
-    }
+    private bool OnFrame() => ImGui.IsWindowHovered() && !ImGui.IsAnyItemHovered();
 }

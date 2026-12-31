@@ -7,6 +7,7 @@ using Lumina.Data;
 using Lumina.Excel.Sheets;
 using TailorsErrands.Looks;
 using TailorsErrands.Owned;
+using TailorsErrands.Plates;
 
 var failures = 0;
 void Check(string name, object? actual, object? expected)
@@ -98,6 +99,19 @@ Check("headgear stays headgear", Find("HEAD", "Oval Spectacles").Kind, PieceKind
 Check("the same name as facewear", Find("FACEWEAR", "Oval Spectacles").Kind, PieceKind.Facewear);
 Check("unknown dye is reported", look.Pieces[^1].UnknownDyes.SingleOrDefault(), "No Such Dye");
 
+// Pieces the player removes keep their place, also when the look is imported again.
+string Kept(Look some) => string.Join(", ", some.Kept().Select(piece => $"{piece.Kind} {piece.Name}"));
+var page2 = new LookPage("", "", [new PagePiece("HEAD", "Oval Spectacles", []), new PagePiece("FACEWEAR", "Oval Spectacles", []), new PagePiece("RING", "Weathered Ring", []), new PagePiece("RING", "Weathered Ring", []), new PagePiece("", "No Such Piece", [])]);
+var before = matcher.Match(page2, "", DateTime.UnixEpoch);
+Check("nothing removed yet", before.Kept().Count(), 5);
+before.Pieces[0].Removed = before.Pieces[1].Removed = before.Pieces[^1].Removed = true;
+Check("without what was removed", Kept(before), "Gear Weathered Ring, Facewear Oval Spectacles");
+var again = matcher.Match(page2, "", DateTime.UnixEpoch);
+again.RemoveLike(before);
+Check("the same after importing it again", Kept(again), Kept(before));
+before.Pieces[0].Removed = false;
+Check("back in its place", Kept(before), "Gear Oval Spectacles, Gear Weathered Ring, Facewear Oval Spectacles");
+
 // Every piece of gear, dye, pair of glasses and accessory must find something with its own name.
 LookPiece Find(string slot, string name, params string[] dyes) => matcher.Match(new LookPage("", "", [new PagePiece(slot, name, dyes)]), "", DateTime.UnixEpoch).Pieces[0];
 var gear = items.Where(i => i.EquipSlotCategory.RowId != 0 && i.Name.ToString().Length > 0 && i.ItemUICategory.RowId is not (39 or 62)).ToList(); // no belts and soul crystals
@@ -140,6 +154,29 @@ foreach (var (kind, ids) in new[] { (PieceKind.Facewear, glassRows.Select(g => g
     Console.WriteLine($"     {kind} with tags: {string.Join(", ", ids.Select(id => (id, tag: Describe(tags.Of(kind, id)))).Where(x => x.tag != "").Take(12).Select(x => $"{(kind == PieceKind.Facewear ? glasses.GetRow(x.id).Name : ornaments.GetRow(x.id).Singular)} ({x.tag})"))}");
 Check("seasonal category", game.GetExcelSheet<JournalCategory>()!.GetRow(97).Name.ToString(), "Seasonal Events");
 
+// The models and dyes of a look, against the numbers in the game data.
+var blade = gear.First(i => i.EquipSlotCategory.RowId is 1 or 13 && i.DyeCount == 2 && i.ModelSub != 0 && i.ClassJobUse.RowId is not (>= 8 and <= 18)).Name.ToString();
+var dressed = Outfit.Of([Find("WEAPON", blade, "jet-black", "snow-white"), Find("BODY", "Brioso Gilet", "none", "snow-white"), Find("HEAD", "Oval Spectacles"), Find("FACEWEAR", "Oval Spectacles"),
+    new LookPiece { Kind = PieceKind.Unknown, Slot = Slot.Legs }], items);
+Item Named(string name) => items.First(i => i.Name.ToString() == name && i.EquipSlotCategory.RowId != 0);
+uint Dye(string name) => stains.First(s => s.Name.ToString() == name).RowId;
+Check("model of the body", dressed.Gear[1] & 0xFF_FFFF, Named("Brioso Gilet").ModelMain);
+Check("dyes of the body", $"{(dressed.Gear[1] >> 24) & 255} {(dressed.Gear[1] >> 32) & 255}", $"0 {Dye("Snow White")}");
+Check($"model of the weapon, {blade}", dressed.Weapons[0] & 0xFFFF_FFFF_FFFF, Named(blade).ModelMain);
+Check("the other half of the weapon", dressed.Weapons[1] & 0xFFFF_FFFF_FFFF, Named(blade).ModelSub);
+Check("dyes of both halves", string.Join(" / ", dressed.Weapons.Take(2).Select(half => $"{(half >> 48) & 255} {half >> 56}")), $"{Dye("Jet Black")} {Dye("Snow White")} / {Dye("Jet Black")} {Dye("Snow White")}");
+var saw = gear.First(i => i.EquipSlotCategory.RowId == 1 && i.ClassJobUse.RowId == 8);
+var hammer = gear.First(i => i.EquipSlotCategory.RowId == 2 && i.ClassJobCategory.RowId == saw.ClassJobCategory.RowId);
+Check($"{saw.Name} hides {hammer.Name}", string.Join(" ", Outfit.Of([Find("", saw.Name.ToString()), Find("", hammer.Name.ToString())], items).Weapons.Select(model => model == 0 ? "-" : "x")), "x - -");
+Check("headgear and facewear", dressed.Gear[0] != 0 && dressed.Glasses != 0, true);
+Check("slots without a piece", string.Join(" ", dressed.Gear.Skip(2)), "0 0 0 0 0 0 0 0");
+Check("a look without a weapon", string.Join(" ", Outfit.Of([Find("BODY", "Brioso Gilet")], items).Weapons), "0 0 0");
+var dyed = Outfit.Of([Find("BODY", "Brioso Gilet", "jet-black", "snow-white"), Find("HEAD", "Weathered Coif (Grey)", "jet-black", "snow-white")], items);
+Check("only dyes the piece can take", $"{dyed.Gear[0] >> 24} {(dyed.Gear[1] >> 24) & 255} {dyed.Gear[1] >> 32}", $"0 {Dye("Jet Black")} {Dye("Snow White")}");
+string Seen(byte race, byte sex, params string[] names) => string.Join(" ", Outfit.Of(names.Select(name => Find("", name)), items, new Wearer(race, sex)) is var o ? o.Gear.Concat(o.Weapons).Select(model => model == 0 ? "-" : "x") : []);
+Check("clothes of another race are left out", $"{Seen(1, 0, "Hyuran Tunic", "Brioso Gilet")} / {Seen(8, 1, "Hyuran Tunic")} / {Seen(1, 1, "Hyuran Tunic")}", "- x - - - - - - - - - - - / - - - - - - - - - - - - - / - - - - - - - - - - - - -");
+Check("armour whose model does not fit", string.Join(", ", gear.Where(i => i.EquipSlotCategory.RowId is not (1 or 2 or 13 or 14) && i.ModelMain > 0xFF_FFFF).Take(5).Select(i => $"{i.RowId} {i.Name}")), "");
+
 // What the player has and where.
 var having = new Belongings();
 having.Add(100, new Place(Storage.Retainer, "Bob"));
@@ -152,7 +189,7 @@ having.Add(2_000_103, new Place(Storage.Inventory)); // an event item, which has
 having.Add(0, new Place(Storage.Inventory));
 having.Add(200, new Place(Storage.Inventory)); // unlocks facewear 7 and 8
 having.AddUnlocked(PieceKind.Facewear, 8);
-string Where(PieceKind kind, uint id, uint unlockItem = 0) => having.Of(new LookPiece { Kind = kind, Id = id }, unlockItem) is var (h, where) ? $"{h}: {where}" : "";
+string Where(PieceKind kind, uint id, uint unlockItem = 0) => having.Of(kind, id, unlockItem) is var (h, where) ? $"{h}: {where}" : "";
 Check("in two kinds of places", Where(PieceKind.Gear, 100), "WithYou: In the armoury chest, with your retainer Ann, with your retainer Bob");
 Check("with a retainer without a name", Where(PieceKind.Gear, 101), "WithRetainer: With a retainer");
 Check("the dresser comes first", Where(PieceKind.Gear, 102), "Ready: In the glamour dresser, in your inventory");
@@ -162,15 +199,36 @@ Check("facewear still to unlock", Where(PieceKind.Facewear, 7, 200), "ToUnlock: 
 Check("unlocked facewear", Where(PieceKind.Facewear, 8, 200), "Ready: Unlocked");
 Check("the number of facewear is not that of an item", Where(PieceKind.Facewear, 100), "Missing: Missing");
 Check("different items", having.Items, 4);
-Check("bits", string.Join(" ", Belongings.BitsOf([0x80000001, 0, 2])), "0 31 65");
+Check("everything read", having.SyncState, "Everything is up to date.");
+having.Sources.Add(new Source(Storage.Armoire, "", Freshness.Current, DateTime.UnixEpoch, 5));
+having.Sources.Add(new Source(Storage.GlamourDresser, "", Freshness.Earlier, DateTime.UnixEpoch, 5));
+Check("something read earlier", having.SyncState, "1 of 2 up to date.");
+having.Sources.Add(new Source(Storage.Saddlebag, "", Freshness.Never, null, 0));
+having.Sources.Add(new Source(Storage.Retainer, "Ann", Freshness.Never, null, 0));
+Check("something never read", having.SyncState, "1 of 4 up to date. Never read: Saddlebag, Retainer Ann.");
+Check("the saddlebag's place in the main menu", game.GetExcelSheet<MainCommand>()!.GetRow(77).Name.ToString(), "Chocobo Saddlebag");
 Check("facewear without an item that unlocks it", string.Join(", ", glassRows.Where(g => tags.UnlockItem(PieceKind.Facewear, g.RowId) == 0).GroupBy(g => g.Style.RowId).Count()), "0");
 Console.WriteLine($"     accessories without an item: {string.Join(", ", ornamentRows.Where(o => tags.UnlockItem(PieceKind.FashionAccessory, o.RowId) == 0).Select(o => o.Singular))}");
 
-// The tables behind the armoire and the outfits in the glamour dresser.
-var armoire = game.GetExcelSheet<Cabinet>()!.Where(c => c.Item.RowId != 0).ToList();
-Check("armoire rows that do not fit the game's record", armoire.Count(c => c.RowId >= 4000), 0);
+// The table behind the outfits in the glamour dresser.
 var outfits = game.GetExcelSheet<MirageStoreSetItem>()!.Where(o => o.RowId != 0).ToList();
 Check($"outfits that are also a piece of gear, of {outfits.Count}", outfits.Count(o => items.GetRow(o.RowId).EquipSlotCategory.RowId != 0), 0);
+
+AtelierChecks.Run(game, matcher, (name, actual, expected) => Check($"atelier: {name}", actual, expected));
+CameraChecks.Run((name, actual, expected) => Check($"camera: {name}", actual, expected));
+
+// Glamour plates, first without the game and then the parts of its data they need.
+PlateChecks.Run((name, actual, expected) => Check($"plates: {name}", actual, expected));
+string DyesFor(string colour) => string.Join(", ", PlatePlan.DyesFor(colour.Length == 0 ? stains.GetRow(0) : stains.First(s => s.Name.ToString() == colour)).Select(dye => items.GetRow(dye).Name));
+foreach (var (colour, expected) in new[] { ("", "Terebinth"), ("Snow White", "Standard Spectrum Dye"), ("Jet Black", "Jet Black Dye, General-purpose Jet Black Dye") })
+    Check($"dyes for {(colour.Length == 0 ? "no colour" : colour)}", DyesFor(colour), expected);
+Check($"colours without a dye, of {dyeRows.Count}", string.Join(", ", dyeRows.Where(s => PlatePlan.DyesFor(s).Count == 0).Select(s => $"{s.RowId} {s.Name}")), "");
+Check("gear that takes more than two dyes", gear.Count(i => i.DyeCount > 2), 0);
+Check("the slots of a plate", string.Join(" ", Enum.GetValues<Slot>().Take((int)Slot.Ring + 1)), "MainHand OffHand Head Body Hands Legs Feet Ears Neck Wrists Ring");
+Check("the game's words for a saved plate", game.GetExcelSheet<LogMessage>()!.GetRow(4382).Text.ToMacroString(), "Glamour plate <num(lnum1)> saved.");
+Check("the quest for dyes", game.GetExcelSheet<Quest>()!.Where(q => q.Name.ToString() == "Color Your World").Any(), true);
+var armoire = game.GetExcelSheet<Cabinet>()!.Where(row => row.Item.RowId != 0).ToList();
+Check($"items with two places in the armoire, of {armoire.Count}", armoire.GroupBy(row => row.Item.RowId).Count(rows => rows.Count() > 1), 0);
 
 Console.WriteLine(failures == 0 ? "All checks passed" : $"{failures} checks failed");
 return failures == 0 ? 0 : 1;

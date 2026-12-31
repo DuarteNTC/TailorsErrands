@@ -20,7 +20,7 @@ public sealed class LookImporter(LinkReader reader, Func<LookMatcher> createMatc
 
     public string Message { get; private set; } = string.Empty;
 
-    /// <summary>Takes a link or a copied page.</summary>
+    /// <summary>Takes a link, a look as text or a copied page.</summary>
     public void Take(string text)
     {
         if (this.Busy)
@@ -37,9 +37,17 @@ public sealed class LookImporter(LinkReader reader, Func<LookMatcher> createMatc
                 return (answer, page == null ? null : this.matcher.Value.Match(page, newLink.Page, DateTime.UtcNow));
             });
         }
-        else if (!this.TakePage(text))
+        else if (this.TakePage(text))
         {
-            this.Message = "That is neither a link to a glamour on Eorzea Collection nor a copied glamour page.";
+            return;
+        }
+        else if (LookText.Read(text) is { } page)
+        {
+            this.Match(page, string.Empty);
+        }
+        else
+        {
+            this.Message = "That is neither a link to a glamour on Eorzea Collection nor a look copied from there or from this plugin.";
         }
     }
 
@@ -50,10 +58,7 @@ public sealed class LookImporter(LinkReader reader, Func<LookMatcher> createMatc
             return false;
 
         // The copied page does not say its own address. Keep the link only if it can be the same glamour.
-        var address = this.WaitsForPage is { } waiting && EorzeaCollection.Fits(waiting, page) ? waiting.Page : string.Empty;
-        this.WaitsForPage = null;
-        this.Message = string.Empty;
-        this.work = Task.Run(() => (LinkAnswer.Found, (Look?)this.matcher.Value.Match(page, address, DateTime.UtcNow)));
+        this.Match(page, this.WaitsForPage is { } waiting && EorzeaCollection.Fits(waiting, page) ? waiting.Page : string.Empty);
         return true;
     }
 
@@ -89,5 +94,12 @@ public sealed class LookImporter(LinkReader reader, Func<LookMatcher> createMatc
             _ => "Eorzea Collection could not be read right now.",
         };
         return null;
+    }
+
+    private void Match(LookPage page, string address)
+    {
+        this.WaitsForPage = null;
+        this.Message = string.Empty;
+        this.work = Task.Run(() => (LinkAnswer.Found, (Look?)this.matcher.Value.Match(page, address, DateTime.UtcNow)));
     }
 }

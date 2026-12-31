@@ -2,25 +2,27 @@
 <Project Sdk="Dalamud.NET.Sdk/15.0.0">
   <PropertyGroup>
     <!-- The release tag must match this version: 0.1.0.0 is released with tag v0.1.0.0 -->
-    <Version>0.3.0.0</Version>
+    <Version>0.10.1.0</Version>
 
     <!-- Plugin manifest. DalamudPackager turns these into TailorsErrands.json at build time. -->
     <Name>Tailor's Errands</Name>
     <Author>DuarteNTC</Author>
     <Punchline>Paste a look you like and find out how to get every piece.</Punchline>
-    <Description>Paste the link of a glamour from Eorzea Collection and Tailor's Errands turns it into a list of errands: which pieces and dyes it needs, what you already own, and how to get the rest.
+    <Description>Paste the link of a glamour from Eorzea Collection and Tailor's Errands turns it into a list of errands: which pieces and dyes it needs, what you already own, and how to get the rest. Once you have them, it puts the look on one of your glamour plates. In the atelier you make looks of your own from every piece in the game, and give them to friends as text.
 
 Commands:
 /errands - open the main window</Description>
     <RepoUrl>https://github.com/DuarteNTC/TailorsErrands</RepoUrl>
     <IconUrl>https://raw.githubusercontent.com/DuarteNTC/TailorsErrands/main/images/icon.png</IconUrl>
     <Tags>utility</Tags>
-    <Changelog>Shows which pieces you already own and where they are: glamour dresser, armoire, armoury chest, inventory, saddlebag or a retainer.</Changelog>
+    <Changelog>New: the atelier behind the scissors on the left makes looks of your own from every piece and dye in the game, whether you own it or not. Edit an imported look in it, and export your own as text for a friend or line by line for Eorzea Collection. A button puts a look you have on one of your 20 glamour plates, and the game asks you before it saves. The window is a tailor's book now, your looks are its catalog, and an open look shows your character wearing it, to turn, move and look at up close. Hold Ctrl and click a piece to remove it from a look, and put it back from the Removed tab. Sync reads everything you own again and lists which storages are up to date and which ones to open. Fixed: pieces shown as in the armoire that are no longer there. Open your armoire once so the plugin can remember what is in it.</Changelog>
   </PropertyGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="Data/*.json" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Data/*.json;Data/*.png;Data/*.ttf" LogicalName="%(Filename)%(Extension)" />
     <!-- Dalamud shows this one in the plugin list while the plugin is a dev plugin. -->
     <Content Include="../images/icon.png" Link="images/icon.png" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The licence of the letters has to come with them. -->
+    <Content Include="Data/FiraSansCondensed-OFL.txt" Link="FiraSansCondensed-OFL.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

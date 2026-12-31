@@ -14,8 +14,20 @@ public class Configuration : IPluginConfiguration
     /// <summary>Newest first.</summary>
     public List<Look> Looks { get; set; } = [];
 
+    /// <summary>The window can not be moved or resized.</summary>
+    public bool Locked { get; set; }
+
+    /// <summary>Size of the window, 1 is as large as the picture of the design. 0 until the player changes it.</summary>
+    public float WindowScale { get; set; }
+
     /// <summary>By retainer. The game only knows the names after a summoning bell was used.</summary>
     public Dictionary<ulong, string> RetainerNames { get; set; } = [];
+
+    /// <summary>Items in the armoire by character, as they were when it was last open. The game's own record of it is often out of date.</summary>
+    public Dictionary<ulong, List<uint>> Armoires { get; set; } = [];
+
+    /// <summary>When each storage was last read (UTC), by character.</summary>
+    public Dictionary<ulong, Dictionary<string, DateTime>> LastRead { get; set; } = [];
 
     public void Save() => Plugin.PluginInterface.SavePluginConfig(this);
 }

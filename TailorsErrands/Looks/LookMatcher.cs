@@ -55,7 +55,7 @@ public sealed class LookMatcher
 
     private LookPiece Match(PagePiece piece)
     {
-        var result = new LookPiece { Name = piece.Name };
+        var result = new LookPiece { Name = piece.Name, LeftHand = Key(piece.Slot) == "leftring" };
         foreach (var dye in piece.Dyes)
         {
             var id = 0u;
@@ -98,7 +98,8 @@ public sealed class LookMatcher
         return key.ToString();
     }
 
-    private static Slot? SlotOf(Item item)
+    /// <summary>Where gear is worn. Null for soul crystals and belts.</summary>
+    internal static Slot? SlotOf(Item item)
     {
         var slots = item.EquipSlotCategory.Value;
         return slots switch
@@ -114,7 +115,7 @@ public sealed class LookMatcher
             { Neck: 1 } => Slot.Neck,
             { Wrists: 1 } => Slot.Wrists,
             { FingerL: 1 } or { FingerR: 1 } => Slot.Ring,
-            _ => null, // soul crystals and belts
+            _ => null,
         };
     }
 

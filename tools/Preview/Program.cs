@@ -1,5 +1,6 @@
-// Preview <output folder> [width] [height] [scale]
+// Preview <output folder, or none> [size, 1 is as large as the design] [only pictures whose name starts with this, or all others with a - in front]
 // Draws the window the way ImGui would in the game, with the looks saved in the plugin's settings and made-up belongings.
+// Also reports texts that run into each other or over the edge of a button.
 using System;
 using System.IO;
 using System.Linq;

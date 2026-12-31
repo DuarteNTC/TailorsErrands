@@ -3,22 +3,25 @@ using System.Collections.Generic;
 using System.Linq;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.Game.Control;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
+using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Misc;
 using Lumina.Excel.Sheets;
 using Action = System.Action;
 using TailorsErrands.Looks;
+using TailorsErrands.Plates;
 using ArmoireRow = Lumina.Excel.Sheets.Cabinet;
-using ArmoireState = FFXIVClientStructs.FFXIV.Client.Game.UI.Cabinet;
 
 namespace TailorsErrands.Owned;
 
 /// <summary>
 /// Reads where the player keeps things. The game has the bags at hand all the time. The glamour dresser, armoire, saddlebag and retainers are only there
 /// while they are open, but its item search keeps a record of what was in them, also from earlier sessions. That record is used while they are closed.
-/// Only reads memory: nothing is sent to the server. Call it on the main thread.
+/// Not for the armoire: the game does not keep that part up to date, so the plugin remembers what was in there itself.
+/// Reading only looks at memory. The one thing it does in the game is open and close the saddlebag, when the player asks for a sync. Call it on the main thread.
 /// </summary>
-public sealed unsafe class OwnedItems
+public sealed unsafe class OwnedItems : IPlayer
 {
     private static readonly (Storage Storage, InventoryType[] Containers)[] AlwaysThere =
     [
@@ -34,11 +37,21 @@ public sealed unsafe class OwnedItems
     private static readonly InventoryType[] Saddlebags =
         [InventoryType.SaddleBag1, InventoryType.SaddleBag2, InventoryType.PremiumSaddleBag1, InventoryType.PremiumSaddleBag2];
 
+    private const uint SaddlebagCommand = 77; // row in the sheet MainCommand
+    public static readonly string[] SaddlebagWindows = ["InventoryBuddy", "InventoryBuddy2"];
+
     private readonly IPluginLog log;
     private readonly Dictionary<ulong, string> retainerNames;
-    private readonly Action saveNames;
+    private readonly Dictionary<ulong, List<uint>> armoires;
+    private readonly Dictionary<ulong, Dictionary<string, DateTime>> lastRead;
+    private readonly Action save;
+    private readonly HashSet<(ulong Character, string Storage)> current = []; // read since login
+    private long saddlebagShownSince; // 0 while it is closed
+    private bool saddlebagRead;
+    private long saddlebagAsked; // when a sync asked for it, 0 if none did
 
     private readonly Dictionary<uint, uint> armoireItems; // row in the armoire's sheet → item
+    private readonly Dictionary<uint, uint> armoireRows = []; // the other way around
     private readonly Dictionary<uint, uint[]> outfits; // outfit → its pieces, in the order of the game's marks
     private readonly ushort[] facewear;
     private readonly uint[] accessories;
@@ -46,12 +59,19 @@ public sealed unsafe class OwnedItems
     private string lastReport = string.Empty;
 
     /// <param name="retainerNames">Names by retainer. The game only knows them after a summoning bell was used, so they are remembered in here.</param>
-    public OwnedItems(IDataManager data, IPluginLog log, Dictionary<ulong, string> retainerNames, Action saveNames)
+    /// <param name="armoires">Items in the armoire by character, as they were when it was last open.</param>
+    /// <param name="lastRead">When each storage was last read, by character.</param>
+    public OwnedItems(IDataManager data, IPluginLog log, Dictionary<ulong, string> retainerNames, Dictionary<ulong, List<uint>> armoires,
+        Dictionary<ulong, Dictionary<string, DateTime>> lastRead, Action save)
     {
         this.log = log;
         this.retainerNames = retainerNames;
-        this.saveNames = saveNames;
+        this.armoires = armoires;
+        this.lastRead = lastRead;
+        this.save = save;
         this.armoireItems = data.GetExcelSheet<ArmoireRow>().Where(row => row.Item.RowId != 0).ToDictionary(row => row.RowId, row => row.Item.RowId);
+        foreach (var (row, item) in this.armoireItems)
+            this.armoireRows.TryAdd(item, row);
         this.outfits = data.GetExcelSheet<MirageStoreSetItem>().Where(row => row.RowId != 0).ToDictionary(row => row.RowId, row => new[]
         {
             row.MainHand.RowId, row.OffHand.RowId, row.Head.RowId, row.Body.RowId, row.Hands.RowId, row.Legs.RowId, row.Feet.RowId,
@@ -61,7 +81,6 @@ public sealed unsafe class OwnedItems
         this.accessories = data.GetExcelSheet<Ornament>().Where(row => row.RowId != 0).Select(row => row.RowId).ToArray();
     }
 
-    /// <summary>Null while no character is logged in.</summary>
     public Belongings? Read()
     {
         var state = PlayerState.Instance();
@@ -89,13 +108,88 @@ public sealed unsafe class OwnedItems
         }
 
         var record = ItemFinderModule.Instance();
-        this.AddDresser(found, record);
-        this.AddArmoire(found, record);
-        AddSaddlebag(found, inventory, record);
-        this.AddRetainers(found, record);
+        this.AddDresser(found, record, state->ContentId);
+        this.AddArmoire(found, state->ContentId);
+        this.AddSaddlebag(found, inventory, record, state->ContentId);
+        this.AddRetainers(found, record, state->ContentId);
         this.Report(found, record);
         return found;
     }
+
+    public Wearer? Wearer()
+    {
+        var state = PlayerState.Instance();
+        return state == null || state->ContentId == 0 ? null : new Wearer(state->Race, state->Sex);
+    }
+
+    public List<WornPiece> Worn()
+    {
+        var worn = new List<WornPiece>();
+        var player = Control.GetLocalPlayer();
+        var gear = InventoryManager.Instance() == null ? null : InventoryManager.Instance()->GetInventoryContainer(InventoryType.EquippedItems);
+        if (player == null || gear == null || !gear->IsLoaded)
+            return worn;
+        for (var spot = Spot.MainHand; spot <= Spot.LeftRing; spot++)
+        {
+            var item = gear->GetInventorySlot(Spots.Worn(spot));
+            if (item != null && item->ItemId != 0)
+                worn.Add(new WornPiece(spot, PieceKind.Gear, item->GlamourId != 0 ? item->GlamourId : Belongings.BaseItem(item->ItemId), item->Stains[0], item->Stains[1]));
+        }
+
+        if (player->DrawData.GlassesIds[0] is not 0 and var glasses)
+            worn.Add(new WornPiece(Spot.Facewear, PieceKind.Facewear, glasses, 0, 0));
+        if (player->OrnamentData.OrnamentId is not 0 and var ornament)
+            worn.Add(new WornPiece(Spot.FashionAccessory, PieceKind.FashionAccessory, ornament, 0, 0));
+        return worn;
+    }
+
+    /// <summary>What can go on a glamour plate, for the game's window that makes them. Null while the game does not have the glamour dresser at hand.</summary>
+    public List<StoredPiece>? Stored()
+    {
+        if (this.OpenDresser() is not { } stored)
+            return null;
+        var armoire = this.OpenArmoire() ?? this.armoires.GetValueOrDefault(PlayerState.Instance()->ContentId) ?? [];
+        foreach (var item in armoire)
+        {
+            if (this.armoireRows.TryGetValue(item, out var row))
+                stored.Add(new StoredPiece(Storage.Armoire, row, item, default));
+        }
+
+        return stored;
+    }
+
+    /// <summary>Whether the armoire has a place for an item.</summary>
+    public bool ArmoireTakes(uint item) => this.armoireRows.ContainsKey(item);
+
+    /// <summary>Another character may log in next, or the player may change things without the plugin.</summary>
+    public void OnLogout()
+    {
+        this.current.Clear();
+        this.saddlebagShownSince = 0;
+        this.saddlebagRead = false;
+        this.saddlebagAsked = 0;
+    }
+
+    // The way the main menu does it.
+    public void OpenSaddlebag()
+    {
+        if (SaddlebagShown || !UIModule.Instance()->IsMainCommandUnlocked(SaddlebagCommand))
+            return;
+        this.saddlebagAsked = Environment.TickCount64;
+        UIModule.Instance()->ExecuteMainCommand(SaddlebagCommand);
+    }
+
+    public void OnSaddlebagOpening() => this.saddlebagShownSince = Environment.TickCount64;
+
+    public void OnSaddlebagClosing()
+    {
+        this.saddlebagRead |= this.SaddlebagArrived;
+        this.saddlebagShownSince = 0;
+        this.saddlebagAsked = 0;
+    }
+
+    // The items come a moment after the window. From then on what it shows is complete, also when that is nothing.
+    private bool SaddlebagArrived => this.saddlebagShownSince != 0 && Environment.TickCount64 - this.saddlebagShownSince > 1500;
 
     /// <summary>Remembers the names of the retainers. The game knows them once the list at a summoning bell was opened.</summary>
     /// <returns>The retainers of this character, or nothing if the game does not know them yet.</returns>
@@ -118,52 +212,96 @@ public sealed unsafe class OwnedItems
         }
 
         if (learned)
-            this.saveNames();
+            this.save();
         return hired;
     }
 
     private static bool RetainersKnown => RetainerManager.Instance() != null && RetainerManager.Instance()->IsReady;
 
-    /// <returns>Whether there was anything in it.</returns>
-    private static bool AddContainer(Belongings found, InventoryManager* inventory, InventoryType type, Storage storage)
+    /// <param name="items">Gets the items that were in it.</param>
+    private static void AddContainer(Belongings found, InventoryManager* inventory, InventoryType type, Storage storage, HashSet<uint>? items = null)
     {
         var container = inventory->GetInventoryContainer(type);
         if (container == null || !container->IsLoaded)
-            return false;
-        var any = false;
+            return;
         for (var i = 0; i < container->Size; i++)
         {
             var slot = container->GetInventorySlot(i);
             if (slot == null || slot->ItemId == 0)
                 continue;
             found.Add(slot->ItemId, new Place(storage));
-            any = true;
+            items?.Add(slot->ItemId);
         }
-
-        return any;
     }
 
-    private static void AddSaddlebag(Belongings found, InventoryManager* inventory, ItemFinderModule* record)
+    private static bool SaddlebagShown
     {
-        // The game calls the saddlebag loaded when there is nothing in it and no record either. It may not have been opened yet, so that does not count.
-        var known = false;
-        foreach (var bag in Saddlebags)
-            known |= AddContainer(found, inventory, bag, Storage.Saddlebag);
-        if (known)
-            return;
+        get
+        {
+            foreach (var name in SaddlebagWindows)
+            {
+                var window = RaptureAtkUnitManager.Instance()->GetAddonByName(name);
+                if (window != null && window->IsVisible)
+                    return true;
+            }
 
-        known = record != null && record->IsSaddleBagCached;
-        if (record != null)
+            return false;
+        }
+    }
+
+    private void AddSaddlebag(Belongings found, InventoryManager* inventory, ItemFinderModule* record, ulong character)
+    {
+        if (!SaddlebagShown)
+            this.saddlebagShownSince = 0;
+        else if (this.saddlebagShownSince == 0)
+            this.saddlebagShownSince = Environment.TickCount64;
+        this.saddlebagRead |= this.SaddlebagArrived;
+
+        // The game calls the saddlebag loaded when there is nothing in it and no record either. It may not have been opened yet, so that does not count.
+        var items = new HashSet<uint>();
+        foreach (var bag in Saddlebags)
+            AddContainer(found, inventory, bag, Storage.Saddlebag, items);
+        var isCurrent = items.Count > 0 || this.saddlebagRead || (record != null && record->IsSaddleBagCached);
+        if (items.Count == 0 && !this.saddlebagRead && record != null)
         {
             foreach (var item in Together(record->SaddleBagItemIds, record->PremiumSaddleBagItemIds))
             {
                 found.Add(item, new Place(Storage.Saddlebag));
-                known = true;
+                items.Add(item);
             }
         }
 
-        if (!known)
-            found.NotSeen.Add("saddlebag");
+        this.AddSource(found, character, "saddlebag", Storage.Saddlebag, string.Empty, isCurrent, isCurrent || items.Count > 0 ? items.Count : null);
+
+        // Only close what the sync opened. In a duty the game refuses to open it, and the player may do so much later.
+        if (this.saddlebagAsked == 0 || !this.SaddlebagArrived)
+            return;
+        var opened = this.saddlebagShownSince - this.saddlebagAsked < 3000;
+        this.saddlebagAsked = 0;
+        if (!opened)
+            return;
+        UIModule.Instance()->ExecuteMainCommand(SaddlebagCommand);
+    }
+
+    /// <param name="isCurrent">Whether the game has it at hand right now. Once it had, it counts as current until the character logs out.</param>
+    /// <param name="items">How many different items are known to be in it, or null if nothing is known.</param>
+    private void AddSource(Belongings found, ulong character, string key, Storage storage, string name, bool isCurrent, int? items)
+    {
+        if (!this.lastRead.TryGetValue(character, out var times))
+            this.lastRead[character] = times = [];
+        if (isCurrent)
+        {
+            this.current.Add((character, key));
+            if (!times.TryGetValue(key, out var before) || DateTime.UtcNow - before > TimeSpan.FromMinutes(10))
+            {
+                times[key] = DateTime.UtcNow;
+                this.save();
+            }
+        }
+
+        DateTime? read = times.TryGetValue(key, out var time) ? time : null;
+        var freshness = this.current.Contains((character, key)) ? Freshness.Current : items != null || read != null ? Freshness.Earlier : Freshness.Never;
+        found.Sources.Add(new Source(storage, name, freshness, read, items ?? 0));
     }
 
     // Empty slots are 0.
@@ -185,40 +323,40 @@ public sealed unsafe class OwnedItems
         return items;
     }
 
-    private void AddDresser(Belongings found, ItemFinderModule* record)
+    private void AddDresser(Belongings found, ItemFinderModule* record, ulong character)
     {
-        var items = this.OpenDresser() ?? this.RecordedDresser(record);
-        if (items == null)
-            found.NotSeen.Add("glamour dresser");
-        else
-            items.ForEach(item => found.Add(item, new Place(Storage.GlamourDresser)));
+        var open = this.OpenDresser()?.ConvertAll(piece => piece.Item);
+        var items = open ?? this.RecordedDresser(record);
+        items?.ForEach(item => found.Add(item, new Place(Storage.GlamourDresser)));
+        this.AddSource(found, character, "dresser", Storage.GlamourDresser, string.Empty, open != null || (record != null && record->IsGlamourDresserCached), items?.Count);
     }
 
-    private List<uint>? OpenDresser()
+    private List<StoredPiece>? OpenDresser()
     {
         var dresser = MirageManager.Instance();
         if (dresser == null || !dresser->PrismBoxLoaded)
             return null;
-        var items = new List<uint>();
-        for (var i = 0; i < dresser->PrismBoxItemIds.Length; i++)
+        var stored = new List<StoredPiece>();
+        for (var i = 0u; i < dresser->PrismBoxItemIds.Length; i++)
         {
-            var item = dresser->PrismBoxItemIds[i];
+            var item = Belongings.BaseItem(dresser->PrismBoxItemIds[(int)i]);
             if (item == 0)
                 continue;
-            if (!this.outfits.TryGetValue(Belongings.BaseItem(item), out var pieces))
+            if (!this.outfits.TryGetValue(item, out var pieces))
             {
-                items.Add(item);
+                stored.Add(new StoredPiece(Storage.GlamourDresser, i, item, new Colours(dresser->PrismBoxStain0Ids[(int)i], dresser->PrismBoxStain1Ids[(int)i])));
                 continue;
             }
 
+            // The pieces of an outfit have no dyes.
             for (var piece = 0; piece < pieces.Length; piece++)
             {
-                if (pieces[piece] != 0 && dresser->IsSetSlotUnlocked((uint)i, piece))
-                    items.Add(pieces[piece]);
+                if (pieces[piece] != 0 && dresser->IsSetSlotUnlocked(i, piece))
+                    stored.Add(new StoredPiece(Storage.GlamourDresser, i, pieces[piece], default));
             }
         }
 
-        return items;
+        return stored;
     }
 
     private List<uint>? RecordedDresser(ItemFinderModule* record)
@@ -228,10 +366,10 @@ public sealed unsafe class OwnedItems
         var items = new List<uint>();
         for (var i = 0; i < record->GlamourDresserItemIds.Length; i++)
         {
-            var item = record->GlamourDresserItemIds[i];
+            var item = Belongings.BaseItem(record->GlamourDresserItemIds[i]);
             if (item == 0)
                 continue;
-            if (!this.outfits.TryGetValue(Belongings.BaseItem(item), out var pieces))
+            if (!this.outfits.TryGetValue(item, out var pieces))
             {
                 items.Add(item);
                 continue;
@@ -247,13 +385,19 @@ public sealed unsafe class OwnedItems
         return items.Count > 0 || record->IsGlamourDresserCached ? items : null;
     }
 
-    private void AddArmoire(Belongings found, ItemFinderModule* record)
+    // Remembers what is in the armoire whenever the game has it at hand.
+    private void AddArmoire(Belongings found, ulong character)
     {
-        var items = this.OpenArmoire() ?? this.RecordedArmoire(record);
-        if (items == null)
-            found.NotSeen.Add("armoire");
-        else
-            items.ForEach(item => found.Add(item, new Place(Storage.Armoire)));
+        var known = this.armoires.GetValueOrDefault(character);
+        var open = this.OpenArmoire();
+        if (open != null && (known == null || !known.SequenceEqual(open)))
+        {
+            this.armoires[character] = known = open;
+            this.save();
+        }
+
+        known?.ForEach(item => found.Add(item, new Place(Storage.Armoire)));
+        this.AddSource(found, character, "armoire", Storage.Armoire, string.Empty, open != null, known?.Count);
     }
 
     private List<uint>? OpenArmoire()
@@ -271,18 +415,10 @@ public sealed unsafe class OwnedItems
         return items;
     }
 
-    private List<uint>? RecordedArmoire(ItemFinderModule* record)
-    {
-        if (record == null)
-            return null;
-        var items = Belongings.BitsOf(record->CabinetItemUnlockBits.ToArray()).Select(row => this.armoireItems.GetValueOrDefault(row)).Where(item => item != 0).ToList();
-        return items.Count > 0 || record->CabinetState == (byte)ArmoireState.CabinetState.Loaded ? items : null;
-    }
-
-    private void AddRetainers(Belongings found, ItemFinderModule* record)
+    private void AddRetainers(Belongings found, ItemFinderModule* record, ulong character)
     {
         var hired = this.LearnRetainers();
-        var seen = new HashSet<ulong>();
+        var seen = new Dictionary<ulong, int>();
         if (record != null)
         {
             foreach (var entry in record->RetainerInventories)
@@ -290,21 +426,27 @@ public sealed unsafe class OwnedItems
                 var bags = entry.Item2.Value;
                 if (bags == null)
                     continue;
-                seen.Add(entry.Item1);
+                var items = Together(bags->EquippedItemIds, bags->ItemIds);
+                seen.Add(entry.Item1, items.Distinct().Count());
                 var place = new Place(Storage.Retainer, this.retainerNames.GetValueOrDefault(entry.Item1, string.Empty));
-                foreach (var item in Together(bags->EquippedItemIds, bags->ItemIds))
+                foreach (var item in items)
                     found.Add(item, place);
             }
         }
 
-        var unseen = hired.Count(id => !seen.Contains(id));
-        if (unseen > 0)
-            found.NotSeen.Add(unseen == 1 ? "1 retainer" : $"{unseen} retainers");
-        else if (hired.Count == 0 && seen.Count == 0 && !RetainersKnown)
-            found.NotSeen.Add("retainers");
+        // The record may still have retainers that were let go.
+        var retainers = hired.Count > 0 ? hired : seen.Keys.ToList();
+        foreach (var id in retainers.OrderBy(id => this.retainerNames.GetValueOrDefault(id, string.Empty), StringComparer.Ordinal))
+        {
+            var known = seen.TryGetValue(id, out var count);
+            this.AddSource(found, character, $"retainer {id}", Storage.Retainer, this.retainerNames.GetValueOrDefault(id, string.Empty), known && record->IsRetainerCurrent(id), known ? count : null);
+        }
+
+        if (retainers.Count == 0 && !RetainersKnown)
+            found.Sources.Add(new Source(Storage.Retainer, string.Empty, Freshness.Never, null, 0));
     }
 
-    // Test versions write down what was read, and whether the game's record says the same as the dresser and armoire themselves while those are open.
+    // Test versions write down what was read, and whether the game's record says the same as the dresser itself while that is open.
     [System.Diagnostics.Conditional("DEBUG")]
     private void Report(Belongings found, ItemFinderModule* record)
     {
@@ -314,9 +456,9 @@ public sealed unsafe class OwnedItems
         foreach (var entry in record->RetainerInventories)
             retainers.Add($"{(this.retainerNames.ContainsKey(entry.Item1) ? "named" : "no name")} {(entry.Item2.Value == null ? -1 : Together(entry.Item2.Value->EquippedItemIds, entry.Item2.Value->ItemIds).Count)}");
         var bag = InventoryManager.Instance()->GetInventoryContainer(InventoryType.SaddleBag1);
-        var report = $"{found.Items} different items; not seen: {(found.NotSeen.Count == 0 ? "nothing" : string.Join(", ", found.NotSeen))}; "
-            + $"dresser {Compare(this.OpenDresser(), this.RecordedDresser(record))}, cached {record->IsGlamourDresserCached}; "
-            + $"armoire {Compare(this.OpenArmoire(), this.RecordedArmoire(record))}, state {record->CabinetState}; "
+        var report = $"{found.Items} different items; sync [{string.Join(", ", found.Sources.Select(source => $"{source.Storage} {source.Freshness} {source.Items}"))}]; "
+            + $"dresser {Compare(this.OpenDresser()?.ConvertAll(piece => piece.Item), this.RecordedDresser(record))}, cached {record->IsGlamourDresserCached}; "
+            + $"armoire open {this.OpenArmoire()?.Count.ToString() ?? "no"}, remembered {this.armoires.GetValueOrDefault(PlayerState.Instance()->ContentId)?.Count.ToString() ?? "no"}; "
             + $"saddlebag {Together(record->SaddleBagItemIds, record->PremiumSaddleBagItemIds).Count}, cached {record->IsSaddleBagCached}, open {bag != null && bag->IsLoaded} with {(bag == null ? 0 : bag->Size)} slots; "
             + $"retainers [{string.Join(", ", retainers)}], list ready {RetainersKnown}";
         if (report == this.lastReport)

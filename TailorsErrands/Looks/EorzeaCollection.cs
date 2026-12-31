@@ -146,7 +146,8 @@ public static partial class EorzeaCollection
 
     private static bool Same(string a, string b) => a.Equals(b, StringComparison.OrdinalIgnoreCase);
 
-    private static string DyeName(string dye)
+    /// <summary>The name of a dye, or empty for the words that stand for none.</summary>
+    internal static string DyeName(string dye)
     {
         dye = dye.Trim();
         return Same(dye, "none") || Same(dye, "undyed") ? string.Empty : dye;
