@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using Dalamud.Game;
@@ -16,6 +17,7 @@ using TailorsErrands.Character;
 using TailorsErrands.Looks;
 using TailorsErrands.Owned;
 using TailorsErrands.Plates;
+using TailorsErrands.Ways;
 using TailorsErrands.Windows;
 
 namespace TailorsErrands;
@@ -39,6 +41,7 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] internal static ITextureReadbackProvider TextureReadback { get; private set; } = null!;
     [PluginService] internal static IFramework Framework { get; private set; } = null!;
     [PluginService] internal static IChatGui ChatGui { get; private set; } = null!;
+    [PluginService] internal static IGameGui GameGui { get; private set; } = null!;
     [PluginService] internal static IPluginLog Log { get; private set; } = null!;
 
     private readonly WindowSystem windowSystem = new("TailorsErrands");
@@ -64,10 +67,12 @@ public sealed class Plugin : IDalamudPlugin
         this.lettering = new Lettering(PluginInterface.UiBuilder, Log);
         this.photos = new CardPhotos(TextureProvider, DataManager, Log);
         var stage = new Stage(this.art, this.lettering);
-        var pieces = new PieceList(stage, CreateTags);
+        var book = new WayBook(CreateWayFinder, this.owned.Has);
+        var pieces = new PieceList(stage, CreateTags, book);
+        var names = new EnglishNames(DataManager);
         this.plateMaker = CreatePlateMaker(new GamePlateWindow(this.owned));
         this.mainWindow = new MainWindow(configuration, new LookImporter(this.linkReader, CreateMatcher), stage, pieces, new PlateView(stage, pieces, this.plateMaker, this.owned.ArmoireTakes),
-            pictures, this.photos, this.preview, this.owned, CreateWardrobe, new EnglishNames(DataManager));
+            new WayView(stage, pieces, book, new GameGuide(GameGui), names), pictures, this.photos, this.preview, this.owned, CreateWardrobe, names);
         this.windowSystem.AddWindow(this.mainWindow);
 
         // Subscribe last. If the constructor throws, Dispose is never called and subscriptions would leak.
@@ -117,7 +122,24 @@ public sealed class Plugin : IDalamudPlugin
         DataManager.GetExcelSheet<GilShop>(),
         DataManager.GetSubrowExcelSheet<GilShopItem>(),
         DataManager.GetExcelSheet<SpecialShop>(),
-        DataManager.GetExcelSheet<Glasses>());
+        DataManager.GetExcelSheet<Glasses>(),
+        DataManager.GetExcelSheet<FittingShopItemSet>());
+
+    private static WayFinder CreateWayFinder()
+    {
+        try
+        {
+            var watch = Stopwatch.StartNew();
+            var finder = new WayFinder(DataManager.GameData);
+            Log.Information("Read how to get things in {Time} ms", watch.ElapsedMilliseconds);
+            return finder;
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Could not read how to get things");
+            throw;
+        }
+    }
 
     private static Wardrobe CreateWardrobe() => new(
         DataManager.GetExcelSheet<Item>(),

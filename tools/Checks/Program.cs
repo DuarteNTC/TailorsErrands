@@ -131,7 +131,7 @@ Console.WriteLine($"     facewear names used twice: {glassRows.GroupBy(g => Look
 
 // Tags. The first five are the pieces of a real look, with what Eorzea Collection shows for them.
 clock.Restart();
-var tags = new ItemTags(items, game.GetExcelSheet<Quest>()!, game.GetExcelSheet<GilShop>()!, game.GetSubrowExcelSheet<GilShopItem>()!, game.GetExcelSheet<SpecialShop>()!, glasses);
+var tags = new ItemTags(items, game.GetExcelSheet<Quest>()!, game.GetExcelSheet<GilShop>()!, game.GetSubrowExcelSheet<GilShopItem>()!, game.GetExcelSheet<SpecialShop>()!, glasses, game.GetExcelSheet<FittingShopItemSet>()!);
 Console.WriteLine($"     tags ready in {clock.ElapsedMilliseconds} ms");
 string TagsOf(string slot, string name) => Find(slot, name) is var p && p.Kind == PieceKind.Unknown ? "no such piece" : Describe(tags.Of(p.Kind, p.Id));
 string Describe(Tags t) => $"{(t.OnlineStore ? "store " : "")}{(t.Event == null ? "" : $"{(t.Seasonal ? "seasonal" : "special")}: {t.Event}")}".Trim();
@@ -215,6 +215,7 @@ var outfits = game.GetExcelSheet<MirageStoreSetItem>()!.Where(o => o.RowId != 0)
 Check($"outfits that are also a piece of gear, of {outfits.Count}", outfits.Count(o => items.GetRow(o.RowId).EquipSlotCategory.RowId != 0), 0);
 
 AtelierChecks.Run(game, matcher, (name, actual, expected) => Check($"atelier: {name}", actual, expected));
+WayChecks.Run(game, tags, (name, actual, expected) => Check($"ways: {name}", actual, expected));
 CameraChecks.Run((name, actual, expected) => Check($"camera: {name}", actual, expected));
 
 // Glamour plates, first without the game and then the parts of its data they need.

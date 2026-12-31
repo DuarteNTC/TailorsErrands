@@ -5,8 +5,8 @@ using TailorsErrands.Looks;
 
 namespace TailorsErrands.Windows;
 
-/// <summary>One look: the player's character in it on a large card, and next to it the pieces, or what the player does with it: craft a plate, export it.</summary>
-public sealed class LookView(Stage stage, PieceList pieces, CharacterBox box, PlateView plates, ExportView export)
+/// <summary>One look: the player's character in it on a large card, and next to it the pieces, how to get one of them, or what the player does with the look: craft a plate, export it.</summary>
+public sealed class LookView(Stage stage, PieceList pieces, CharacterBox box, PlateView plates, ExportView export, WayView ways)
 {
     private Look? removedOf; // the look whose removed pieces are shown, null while it is those the look is made of
 
@@ -36,6 +36,12 @@ public sealed class LookView(Stage stage, PieceList pieces, CharacterBox box, Pl
         if (export.IsOpen(look))
         {
             export.DrawHeading(x, Middle);
+            return Choice.Stay;
+        }
+
+        if (ways.IsOpen(look))
+        {
+            ways.DrawHeading(x, Middle);
             return Choice.Stay;
         }
 
@@ -86,8 +92,14 @@ public sealed class LookView(Stage stage, PieceList pieces, CharacterBox box, Pl
             return false;
         }
 
+        if (ways.IsOpen(look))
+            return ways.Draw();
+
         this.DrawTabs(look);
-        return pieces.Draw(look, this.removedOf == look);
+        var changed = pieces.Draw(look, this.removedOf == look, out var asked);
+        if (asked != null)
+            ways.Open(look, asked);
+        return changed;
     }
 
     private void DrawTabs(Look look)

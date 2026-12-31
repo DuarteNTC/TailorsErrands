@@ -49,7 +49,7 @@ public sealed class MainWindow : Window
     private float? pulledFrom; // how far the mouse was from the corner of the window when it took hold of it
     private bool wantsLink;
 
-    public MainWindow(Configuration configuration, LookImporter importer, Stage stage, PieceList pieces, PlateView plates, LookPictures pictures, CardPhotos photos,
+    public MainWindow(Configuration configuration, LookImporter importer, Stage stage, PieceList pieces, PlateView plates, WayView ways, LookPictures pictures, CardPhotos photos,
         ICharacterPreview preview, IPlayer player, Func<Wardrobe> createWardrobe, EnglishNames names)
         : base("Tailor's Errands###TailorsErrandsMain", Bare)
     {
@@ -62,7 +62,7 @@ public sealed class MainWindow : Window
         this.catalog = new Catalog(stage, pieces, pictures, photos);
         this.export = new ExportView(stage, names.OfDye);
         var box = new CharacterBox(stage, pieces, preview);
-        this.lookView = new LookView(stage, pieces, box, plates, this.export);
+        this.lookView = new LookView(stage, pieces, box, plates, this.export, ways);
         this.atelier = new Atelier(names.Of);
         this.atelier.Changed += this.OnAtelierChanged;
         this.atelierView = new AtelierView(stage, pieces, box, this.atelier, new GarmentPicker(stage, pieces), new DyePicker(stage), createWardrobe, player.Worn, configuration.Save);
@@ -91,7 +91,7 @@ public sealed class MainWindow : Window
 
     public override void PostDraw() => Ink.Pop();
 
-    public override void OnOpen() => this.pieces.LoadTags();
+    public override void OnOpen() => this.pieces.Load();
 
     public void OpenWith(string text)
     {

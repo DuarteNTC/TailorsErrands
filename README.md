@@ -15,6 +15,12 @@ A [Dalamud](https://github.com/goatcorp/Dalamud) plugin for FINAL FANTASY XIV. Y
 - Shows which pieces you already own and where: glamour dresser, armoire, equipped, armoury chest, inventory, saddlebag, or which retainer. The glamour
   dresser, armoire, saddlebag and retainers do not have to be open: while they are closed, the plugin uses the record the game keeps for its own item
   search. The game does not keep that record up to date for the armoire, so the plugin remembers what was in there when you last opened it.
+- Shows the best way to get each piece you lack. A click on the piece lists all of them: vendors, trades, the market board, recipes, quests, duties with
+  the chance of a drop, levequests, achievements, FATEs, retainer ventures, events, the online store and more. You see what it costs, who has it and where
+  they are, and what has to be done first, such as a quest, with a mark for what your character did already. What you can do right now comes first. Buttons
+  open the game's map, crafting log and Duty Finder at the right place. Where a piece comes in a coffer or is traded for a token, a click on that tells how
+  to get it.
+- Says when you have another piece that looks the same, and lists all that do. **Use it** puts that one into the look instead.
 - **Sync** reads everything again and lists every storage: which ones are up to date, when the others were last read, and what to open. It opens and closes
   the saddlebag by itself. The rest gets its mark when you open it.
 - Keeps the looks you imported in a catalog, with a search by name, author or piece.
@@ -34,13 +40,11 @@ A [Dalamud](https://github.com/goatcorp/Dalamud) plugin for FINAL FANTASY XIV. Y
   glamour dresser and the armoire and dyes from your inventory. The game asks before it saves the plate, and only you answer that. Hold Ctrl on the button to
   leave off the pieces you do not have.
 
-Apart from glamour plates and the saddlebag, the plugin only reads.
+Apart from glamour plates and the saddlebag, the plugin only reads, and opens windows of the game when you press their button.
 
 ## Planned
 
-- Every way to get the missing pieces: duties, vendors, crafting, market board, events.
 - The easiest plan for you, by your level, gil, currencies and unlocked duties.
-- Other pieces with the same model when one is hard or impossible to get.
 - Progress that updates by itself.
 
 ## Use
@@ -54,12 +58,14 @@ while it waits for that page.
 
 ## For developers
 
-`python tools/make_art.py` cuts the design of the window, `design/window.png`, into the parts the plugin draws.
+`python tools/make_art.py` cuts the design of the window, `design/window.png`, into the parts the plugin draws. `python tools/make_data.py` makes
+`Data/sources.json`, the list of what the game's own data does not tell about getting things. It needs the lists of LuminaSupplemental, see the top of the file.
 
 `dotnet build TailorsErrands.slnx` builds the plugin and needs the .NET 10 SDK. `dotnet run -c Release` in `tools/Checks` tests the reading and
-matching with the files of the installed game, without starting it, and the steps for a glamour plate with a stand-in for the game's windows.
+matching and the ways to get every piece with the files of the installed game, without starting it, and the steps for a glamour plate with a stand-in for
+the game's windows.
 `dotnet run -c Release -- <output folder> [size]` in `tools/Preview` draws the window to PNG files, with the looks saved in the plugin's settings and made-up belongings,
-tries the clicks that remove pieces from a look, those that make one in the atelier, and what the mouse does with the character, and reports texts that run into each other. Try a small size too, such as `0.45`. With `none` as the folder it only reports.
+tries the clicks that remove pieces from a look, those on the page about a piece and those that make a look in the atelier, and what the mouse does with the character, and reports texts that run into each other. Try a small size too, such as `0.45`. With `none` as the folder it only reports.
 
 ## Credits
 
@@ -69,4 +75,5 @@ tries the clicks that remove pieces from a look, those that make one in the atel
 - [Ktisis](https://github.com/ktisis-tools/Ktisis) (GPL-3.0): its pose preview showed how to have the game draw a character for a plugin.
 - [Fira Sans Condensed](https://github.com/mozilla/Fira) (OFL-1.1): the letters in the window.
 - [FFXIVClientStructs](https://github.com/aers/FFXIVClientStructs): the layout of the game's memory, including the record of its item search.
-- [LuminaSupplemental](https://github.com/Critical-Impact/LuminaSupplemental) (GPL-3.0): the list of items sold in the online store, in `store-items.json`. The events are read from the game.
+- [LuminaSupplemental](https://github.com/Critical-Impact/LuminaSupplemental) (GPL-3.0): what drops where, what the online store sells, names of events and some
+  people the game places by script, in `sources.json`. Everything else about getting a piece is read from the game.

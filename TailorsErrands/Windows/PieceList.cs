@@ -8,28 +8,43 @@ using Dalamud.Interface.Utility.Raii;
 using Lumina.Excel.Sheets;
 using TailorsErrands.Looks;
 using TailorsErrands.Owned;
+using TailorsErrands.Ways;
 
 namespace TailorsErrands.Windows;
 
-/// <summary>Everything about the pieces of a look: names, icons, tags, dyes, and whether the player has them.</summary>
-public sealed class PieceList(Stage stage, Func<ItemTags> createTags)
+/// <summary>Everything about the pieces of a look: names, icons, tags, dyes, whether the player has them, and the best way to get those that are missing.</summary>
+public sealed class PieceList(Stage stage, Func<ItemTags> createTags, WayBook book)
 {
     /// <summary>For a piece the character can not wear.</summary>
     public const string ForOthers = "Not for your character's race or sex";
 
-    private const string PutBack = "Put back";
+    private const string PutBack = "Put back", Arrow = "›", Ask = $"How to get it {Arrow}";
+    private const float Side = 48, WordsLeft = Side + 18; // of the icon of a piece, and where the words next to it start
 
     private readonly Dictionary<(PieceKind Kind, uint Id), (string Name, uint Icon)> shown = [];
+    private readonly Dictionary<(uint Item, int Dyes), uint> alike = []; // what the player has that looks like a piece
     private Task<ItemTags>? tags;
 
     /// <summary>Null while it is not known what the player has.</summary>
-    public Belongings? Belongings { get; set; }
+    public Belongings? Belongings
+    {
+        get;
+        set
+        {
+            field = value;
+            this.alike.Clear();
+        }
+    }
 
     /// <summary>Race and sex of the character, null while nobody is logged in.</summary>
     public Wearer? Wearer { get; set; }
 
-    // Reading the tags takes a moment, so it happens in the background and only once the window is used.
-    public void LoadTags() => this.tags ??= Task.Run(this.CreateTags);
+    /// <summary>Reads what the game tells about its items. That takes a moment, so it happens in the background and only once the window is used.</summary>
+    public void Load()
+    {
+        this.tags ??= Task.Run(this.CreateTags);
+        book.Load();
+    }
 
     /// <summary>How many pieces a look has, how many of them the player has, and how many can go on a glamour plate right away.</summary>
     public (int All, int Have, int Ready) Count(Look look)
@@ -46,19 +61,49 @@ public sealed class PieceList(Stage stage, Func<ItemTags> createTags)
     public (Having Having, string Where)? Find(PieceKind kind, uint id) => this.Belongings == null ? null : this.Owned(kind, id);
 
     /// <summary>Whether the character can wear it. The game does not show it on others.</summary>
-    public bool Fits(LookPiece piece)
-        => this.Wearer is not { } wearer || piece.Kind != PieceKind.Gear || !Plugin.DataManager.GetExcelSheet<Item>().TryGetRow(piece.Id, out var item)
-            || item.EquipRestriction.ValueNullable is not { } who || Wardrobe.Fits(who, wearer);
+    public bool Fits(LookPiece piece) => piece.Kind != PieceKind.Gear || this.Fits(piece.Id);
+
+    /// <param name="gear">Row in the Item sheet.</param>
+    public bool Fits(uint gear)
+        => this.Wearer is not { } wearer || Plugin.DataManager.GetExcelSheet<Item>().GetRowOrDefault(gear)?.EquipRestriction.ValueNullable is not { } who || Wardrobe.Fits(who, wearer);
+
+    /// <summary>The item to look for: the piece itself, or the one that unlocks it. 0 if there is none, or it is not known yet.</summary>
+    public uint ItemOf(PieceKind kind, uint id) => kind switch
+    {
+        PieceKind.Gear => id,
+        PieceKind.Unknown => 0,
+        _ => this.tags is { IsCompletedSuccessfully: true } tags ? tags.Result.UnlockItem(kind, id) : 0,
+    };
+
+    /// <summary>How many dyes another piece has to take to look like this one: up to the last one that is used.</summary>
+    public static int DyesOf(LookPiece piece) => Math.Min(piece.Dyes.FindLastIndex(dye => dye != 0) + 1, ChannelsOf(piece.Id));
+
+    /// <summary>How many dyes a piece can take.</summary>
+    public static int ChannelsOf(uint gear) => Plugin.DataManager.GetExcelSheet<Item>().GetRowOrDefault(gear)?.DyeCount ?? 0;
+
+    /// <summary>Another piece the player has, that looks the same and takes the same dyes. 0 if there is none.</summary>
+    public uint OwnedLike(LookPiece piece)
+    {
+        if (this.Belongings == null || piece.Kind != PieceKind.Gear || book.Finder is not { } finder)
+            return 0;
+        var dyes = DyesOf(piece);
+        if (this.alike.TryGetValue((piece.Id, dyes), out var known))
+            return known;
+        return this.alike[(piece.Id, dyes)] = finder.LikeIt(piece.Id)
+            .Where(other => ChannelsOf(other) >= dyes && this.Fits(other))
+            .Select(other => (Item: other, this.Owned(PieceKind.Gear, other).Having))
+            .Where(other => other.Having > Having.Missing).OrderByDescending(other => other.Having).FirstOrDefault().Item;
+    }
 
     public Tags TagsOf(PieceKind kind, uint id) => this.tags is { IsCompletedSuccessfully: true } tags ? tags.Result.Of(kind, id) : default;
 
     /// <summary>The mark in front of where a piece is.</summary>
-    public static string MarkOf(Having having) => having switch
+    public static Sign MarkOf(Having having) => new(having switch
     {
-        Having.Ready => "mark-good-small",
-        Having.Missing => "mark-none-small",
-        _ => "mark-elsewhere-small",
-    };
+        Having.Ready => "mark-good",
+        Having.Missing => "mark-none",
+        _ => "mark-elsewhere",
+    });
 
     /// <summary>For the words that say where a piece is.</summary>
     public static Vector4 ColourOf(Having having) => having switch
@@ -71,12 +116,50 @@ public sealed class PieceList(Stage stage, Func<ItemTags> createTags)
     private (Having Having, string Where) Owned(LookPiece piece) => this.Owned(piece.Kind, piece.Id);
 
     private (Having Having, string Where) Owned(PieceKind kind, uint id)
-        => this.Belongings!.Of(kind, id, this.tags is { IsCompletedSuccessfully: true } tags ? tags.Result.UnlockItem(kind, id) : 0);
+        => this.Belongings!.Of(kind, id, this.ItemOf(kind, id));
+
+    /// <summary>Writes where a piece is, or how to get it.</summary>
+    /// <param name="like">Another piece the player has that looks the same, or 0.</param>
+    /// <param name="cut">There is only room for one line.</param>
+    /// <returns>The next line.</returns>
+    public float DrawState(PieceKind kind, uint id, uint like, float x, float baseline, float end, bool cut = false)
+    {
+        var (sign, words, colour) = this.StateOf(kind, id, like);
+        return stage.Signed(sign, cut ? stage.Fit(words, Style.Detail, end - x - 30) : words, colour, x, baseline, end);
+    }
+
+    /// <summary>The best way to get something the player does not have, in a few words. Empty while it is not known.</summary>
+    public string HowToGet(PieceKind kind, uint id) => this.Belongings == null || book.Finder == null ? string.Empty : this.StateOf(kind, id, 0).Words;
+
+    private (Sign Sign, string Words, Vector4 Colour) StateOf(PieceKind kind, uint id, uint like)
+    {
+        var (having, where) = this.Owned(kind, id);
+        if (having > Having.Missing || (like == 0 && book.Finder == null))
+            return (MarkOf(having), where, ColourOf(having));
+        if (like != 0)
+            return (MarkOf(Having.WithYou), $"You have {this.Shown(PieceKind.Gear, like).Name}, which looks the same", Ink.Dark);
+        var item = this.ItemOf(kind, id);
+        var options = book.Of(item);
+        if (options.Count == 0)
+            return (MarkOf(Having.Missing), book.Finder!.IsGone(item) ? "Nobody can get it any more" : "No known way to get it", Ink.Soft);
+        if (options.Select(option => option.Way.Container).FirstOrDefault(container => container != 0 && this.Owned(PieceKind.Gear, container).Having > Having.Missing) is not 0 and var container)
+            return (MarkOf(Having.WithYou), $"Comes in the {this.Shown(PieceKind.Gear, container).Name} you have", Ink.Dark);
+        var best = options[0];
+        if (best.Reach == Reach.Closed)
+            return (MarkOf(Having.Missing), book.ClosedBy(best.Way), Ink.Soft);
+        var others = options.Count(option => option.Reach != Reach.Closed) - 1;
+        var more = others switch { 0 => string.Empty, 1 => ", or\u00A01\u00A0other\u00A0way", _ => $", or\u00A0{others}\u00A0other\u00A0ways" }; // no new line inside of it
+        return (SignOf(best.Way), book.InShort(best) + more, best.Reach == Reach.Open ? Ink.Dark : Ink.Soft);
+    }
+
+    public static Sign SignOf(Way way) => new(string.Empty, way.Icon, way.Container != 0);
 
     /// <param name="removed">Lists the pieces the player removed from the look, instead of those it is made of.</param>
+    /// <param name="asked">The piece the player wants to know more about, or null.</param>
     /// <returns>Whether the player removed a piece or put one back.</returns>
-    public bool Draw(Look look, bool removed)
+    public bool Draw(Look look, bool removed, out LookPiece? asked)
     {
+        asked = null;
         const float Left = 578, Top = 364, Width = 462, Height = 546;
         ImGui.SetCursorScreenPos(stage.At(Left, Top));
         using var list = ImRaii.Child($"{(removed ? "removed" : "pieces")} {look.Added.Ticks}", new Vector2(Width, Height) * stage.Scale); // each scrolls for itself
@@ -107,6 +190,8 @@ public sealed class PieceList(Stage stage, Func<ItemTags> createTags)
                 stage.Wide("line", start.X + 2, y - 6, end - start.X - 2, 30);
             if (removed ? this.DrawPutBack(top, end) : ctrl && this.DrawCross(start.X, top, end, y - 3))
                 clicked = shown[i];
+            if (!removed && !ctrl && shown[i].Kind != PieceKind.Unknown && this.DrawAsk(shown[i], start.X, top, end, y - 3))
+                asked = shown[i];
         }
 
         ImGui.SetCursorScreenPos(stage.At(start.X, start.Y));
@@ -123,29 +208,41 @@ public sealed class PieceList(Stage stage, Func<ItemTags> createTags)
         return stage.SmallButton(PutBack, false, ref x, top + 33);
     }
 
-    // The whole piece reacts, the cross only shows what will happen.
+    // The whole piece reacts, the words only show what will happen.
+    private bool DrawAsk(LookPiece piece, float left, float top, float end, float bottom)
+    {
+        var (clicked, hovered, _) = stage.Area("ask", left, top, end - left, bottom - top);
+        if (hovered)
+            stage.Glow(new Vector2(left, top + 2), new Vector2(end, bottom), 9);
+        var taken = WordsLeft + stage.WidthOf(this.Shown(piece).Name, Style.Status) + stage.WidthOf(Ask, Style.Detail) + 20;
+        var words = hovered && taken < end - left ? Ask : Arrow;
+        stage.Write(words, Style.Detail, hovered ? Ink.Dark : Ink.Soft, end - 6 - stage.WidthOf(words, Style.Detail), top + 25);
+        return clicked;
+    }
+
+    // The same here with the cross.
     private bool DrawCross(float left, float top, float end, float bottom)
     {
-        const float Side = 38;
+        const float Cross = 38;
         var (clicked, hovered, _) = stage.Area("remove", left, top, end - left, bottom - top);
         if (hovered)
             stage.Glow(new Vector2(left, top + 2), new Vector2(end, bottom), 9);
-        stage.Wide(hovered ? "purple-lit-small" : "purple-small", end - Side - 4, top + 14, Side, Side / 2);
-        stage.Part("close-lit-small", end - Side, top + 18);
+        stage.Wide(hovered ? "purple-lit-small" : "purple-small", end - Cross - 4, top + 14, Cross, Cross / 2);
+        stage.Part("close-lit-small", end - Cross, top + 18);
         return clicked;
     }
 
     /// <returns>Where the next piece starts.</returns>
     private float DrawPiece(LookPiece piece, float x, float y, float end)
     {
-        const float Side = 48, Line = 24;
+        const float Line = 24;
         var (name, icon) = this.Shown(piece);
         stage.Icon(icon, x + 4, y + 9, Side);
 
-        var left = x + Side + 18;
+        var left = x + WordsLeft;
         var baseline = y + 25;
         var room = end - left;
-        stage.Write(stage.Fit(name, Style.Status, room), Style.Status, Ink.Dark, left, baseline);
+        stage.Write(stage.Fit(name, Style.Status, piece.Removed ? room : room - 20), Style.Status, Ink.Dark, left, baseline);
         if (piece.Kind == PieceKind.Unknown)
         {
             baseline += Line;
@@ -153,13 +250,7 @@ public sealed class PieceList(Stage stage, Func<ItemTags> createTags)
         }
         else if (this.Belongings != null)
         {
-            var (having, where) = this.Owned(piece);
-            stage.Part(MarkOf(having), left - 1, baseline + 5);
-            foreach (var line in stage.Wrap(where, Style.Detail, room - 30))
-            {
-                baseline += Line;
-                stage.Write(line, Style.Detail, ColourOf(having), left + 29, baseline);
-            }
+            baseline = this.DrawState(piece.Kind, piece.Id, this.OwnedLike(piece), left, baseline + Line, end) - Line;
         }
 
         if (!this.Fits(piece))

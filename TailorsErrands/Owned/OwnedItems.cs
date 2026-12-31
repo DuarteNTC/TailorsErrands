@@ -11,7 +11,9 @@ using Lumina.Excel.Sheets;
 using Action = System.Action;
 using TailorsErrands.Looks;
 using TailorsErrands.Plates;
+using TailorsErrands.Ways;
 using ArmoireRow = Lumina.Excel.Sheets.Cabinet;
+using Achievements = FFXIVClientStructs.FFXIV.Client.Game.UI.Achievement;
 
 namespace TailorsErrands.Owned;
 
@@ -141,6 +143,51 @@ public sealed unsafe class OwnedItems : IPlayer
         if (player->OrnamentData.OrnamentId is not 0 and var ornament)
             worn.Add(new WornPiece(Spot.FashionAccessory, PieceKind.FashionAccessory, ornament, 0, 0));
         return worn;
+    }
+
+    public bool? Has(Need need)
+    {
+        var state = PlayerState.Instance();
+        var ui = UIState.Instance();
+        if (state == null || state->ContentId == 0 || ui == null)
+            return null;
+        var id = need.Id;
+        switch (need.Kind)
+        {
+            case NeedKind.Quest:
+                return QuestManager.IsQuestComplete(id);
+            case NeedKind.QuestOpen:
+                return !QuestManager.IsQuestComplete(id);
+            case NeedKind.Unlock:
+                return ui->IsUnlockLinkUnlocked(id);
+            case NeedKind.Achievement:
+                var achievements = Achievements.Instance();
+                return achievements == null || !achievements->IsLoaded() ? null : achievements->IsComplete((int)id);
+            case NeedKind.Rank:
+                return state->GrandCompany == id / 100 && state->GetGrandCompanyRank() >= id % 100;
+            case NeedKind.Duty:
+                return UIState.IsInstanceContentUnlocked(id);
+            case NeedKind.Book:
+                return state->IsSecretRecipeBookUnlocked(id);
+            case NeedKind.Level:
+                return state->ClassJobLevels[(int)(id / 1000)] >= id % 1000;
+            case NeedKind.Event:
+                var game = GameMain.Instance();
+                if (game == null)
+                    return null;
+                foreach (var festival in game->ActiveFestivals)
+                {
+                    if (festival.Id == id)
+                        return true;
+                }
+
+                return false;
+            case NeedKind.Series:
+                var pvp = PvPProfile.Instance();
+                return pvp == null || !pvp->IsLoaded ? null : pvp->Series == id;
+            default:
+                return null;
+        }
     }
 
     /// <summary>What can go on a glamour plate, for the game's window that makes them. Null while the game does not have the glamour dresser at hand.</summary>

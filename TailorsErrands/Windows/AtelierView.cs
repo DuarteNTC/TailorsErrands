@@ -222,10 +222,9 @@ public sealed class AtelierView(Stage stage, PieceList pieces, CharacterBox box,
             {
                 stage.Write(stage.Fit(PieceList.ForOthers, Style.Detail, room), Style.Detail, Ink.Warning, Words, 363);
             }
-            else if (pieces.Find(piece) is { } known)
+            else if (pieces.Belongings != null)
             {
-                stage.Part(PieceList.MarkOf(known.Having), Words - 1, 344);
-                stage.Write(stage.Fit(known.Where, Style.Detail, room - 30), Style.Detail, PieceList.ColourOf(known.Having), Words + 29, 363);
+                pieces.DrawState(piece.Kind, piece.Id, 0, Words, 363, Words + room, true);
             }
 
             if (stage.Points(Left, 318, room + Icon + 16, 54) && atelier.Wardrobe?.Find(piece.Kind, piece.Id) is { } garment)

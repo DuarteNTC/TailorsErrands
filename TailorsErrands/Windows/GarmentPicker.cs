@@ -63,7 +63,7 @@ public sealed class GarmentPicker(Stage stage, PieceList pieces)
         if (name != null)
             lines.Add(name.Length > 0 ? $"From an event: {name}" : seasonal ? "From a seasonal event" : "From an event");
         if (pieces.Find(garment.Kind, garment.Id) is { } known)
-            lines.Add(known.Having == Having.Missing ? "You do not have it" : known.Where);
+            lines.Add(known.Having == Having.Missing ? $"You do not have it\n{pieces.HowToGet(garment.Kind, garment.Id)}".TrimEnd() : known.Where);
         return string.Join("\n", lines);
     }
 

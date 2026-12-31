@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
-using Dalamud.Interface.Utility.Raii;
 using TailorsErrands.Looks;
 using TailorsErrands.Owned;
 using TailorsErrands.Plates;
@@ -69,7 +68,7 @@ public sealed class PlateView(Stage stage, PieceList pieces, PlateMaker maker, F
         else if (this.game == PlateWindowState.Plates)
             this.DrawPlates(look);
         else
-            this.InList("preparations", Top, Bottom, (x, y, end) => this.DrawPreparations(look, x, y, end));
+            stage.List("preparations", Left, Top, Right - Left, Bottom - Top, (x, y, end) => this.DrawPreparations(look, x, y, end));
     }
 
     private void Open(Look look)
@@ -143,7 +142,7 @@ public sealed class PlateView(Stage stage, PieceList pieces, PlateMaker maker, F
             foreach (var piece in toStore)
                 y = this.DrawPiece(piece, x + Indent, y, end);
             if (missing.Count > 0)
-                y = this.Write($"Missing: {this.NamesOf(missing)}.", Style.Detail, Ink.Warning, x + Indent, y + 18, end) - 6;
+                y = stage.Write($"Missing: {this.NamesOf(missing)}.", Style.Detail, Ink.Warning, x + Indent, y + 18, end) - 6;
         }
         else
         {
@@ -188,7 +187,7 @@ public sealed class PlateView(Stage stage, PieceList pieces, PlateMaker maker, F
             where += ". The armoire takes it too.";
         stage.Icon(icon, x, y + 2, Side);
         stage.Write(stage.Fit(name, Style.Detail, end - x - Side - 12), Style.Detail, Ink.Dark, x + Side + 12, y + 18);
-        return Math.Max(this.Write(where, Style.Detail, Ink.Soft, x + Side + 12, y + 41, end) - 8, y + Side + 16);
+        return Math.Max(stage.Write(where, Style.Detail, Ink.Soft, x + Side + 12, y + 41, end) - 8, y + Side + 16);
     }
 
     private void DrawPlates(Look look)
@@ -226,11 +225,11 @@ public sealed class PlateView(Stage stage, PieceList pieces, PlateMaker maker, F
             return;
         var (chosenPlate, done) = (this.chosen + 1, this.chosen != null && ready.IsDone);
         var inUse = this.chosen is { } at && at < this.plates.Count && this.plates[at].Content.Any(slot => slot.Item != 0);
-        this.InList("remarks", Below + 12, 852, (x, y, end) =>
+        stage.List("remarks", Left, Below + 12, Right - Left, 840 - Below, (x, y, end) =>
         {
             y += 20;
             if (chosenPlate != null)
-                y = this.Write(done ? $"This look is already on plate {chosenPlate}." : inUse ? $"Plate {chosenPlate} is in use. This look replaces it." : $"Plate {chosenPlate} is empty.", Style.Status, Ink.Dark, x + 2, y, end);
+                y = stage.Write(done ? $"This look is already on plate {chosenPlate}." : inUse ? $"Plate {chosenPlate} is in use. This look replaces it." : $"Plate {chosenPlate} is empty.", Style.Status, Ink.Dark, x + 2, y, end);
             return this.DrawRemarks(look, ready, x + 2, y, end);
         });
         if (this.chosen is not { } target)
@@ -248,19 +247,19 @@ public sealed class PlateView(Stage stage, PieceList pieces, PlateMaker maker, F
             y = this.WriteDyes("Uses up", about.UsedDyes, Ink.Dark, x, y, end);
         y = this.WriteDyes("Missing dyes:", about.LackingDyes, Ink.Warning, x, y, end);
         if (about.MissingDyes.Count > 0)
-            y = this.Write($"Not dyed like the look: {this.NamesOf(about.MissingDyes.Select(missing => missing.Piece).Distinct())}.", Style.Detail, Ink.Warning, x, y, end);
+            y = stage.Write($"Not dyed like the look: {this.NamesOf(about.MissingDyes.Select(missing => missing.Piece).Distinct())}.", Style.Detail, Ink.Warning, x, y, end);
         if (about.NotStored.Count > 0)
-            y = this.Write($"Not on the plate: {this.NamesOf(about.NotStored)}.", Style.Detail, Ink.Warning, x, y, end);
+            y = stage.Write($"Not on the plate: {this.NamesOf(about.NotStored)}.", Style.Detail, Ink.Warning, x, y, end);
         var others = look.Kept().Where(piece => !PlatePlan.Takes(piece)).ToList();
         if (others.Count > 0)
-            y = this.Write($"Plates have no place for {this.NamesOf(others)}. Put {(others.Count == 1 ? "it" : "them")} on yourself.", Style.Detail, Ink.Soft, x, y, end);
+            y = stage.Write($"Plates have no place for {this.NamesOf(others)}. Put {(others.Count == 1 ? "it" : "them")} on yourself.", Style.Detail, Ink.Soft, x, y, end);
         return y;
     }
 
     private float WriteDyes(string start, IEnumerable<(uint Item, int Count)> dyes, Vector4 colour, float x, float y, float end)
     {
         var list = string.Join(", ", dyes.Select(dye => $"{dye.Count}\u00A0×\u00A0{this.NameOf(dye.Item)}")); // no new line after the number
-        return list.Length == 0 ? y : this.Write($"{start} {list}.", Style.Detail, colour, x, y, end);
+        return list.Length == 0 ? y : stage.Write($"{start} {list}.", Style.Detail, colour, x, y, end);
     }
 
     private void DrawResult(Look look)
@@ -273,7 +272,7 @@ public sealed class PlateView(Stage stage, PieceList pieces, PlateMaker maker, F
         }
 
         var saved = maker.Step == PlateStep.Saved;
-        this.InList("result", Top, 852, (x, y, end) =>
+        stage.List("result", Left, Top, Right - Left, 852 - Top, (x, y, end) =>
         {
             y = this.Row(saved ? "mark-good" : "mark-none", saved ? $"Plate {plate} is saved" : $"Plate {plate} is not saved", saved ? string.Empty : maker.Problem, x, y, end);
             return saved && maker.Plan is { } made ? this.DrawRemarks(look, made, x + Indent, y + 18, end) : y;
@@ -303,39 +302,10 @@ public sealed class PlateView(Stage stage, PieceList pieces, PlateMaker maker, F
     private float Row(string mark, string title, string detail, float x, float y, float end)
     {
         stage.Part(mark, x + 2, y + 6);
-        var next = this.Write(title, Style.Title, Ink.Dark, x + Indent, y + (detail.Length > 0 ? 22 : 31), end);
+        var next = stage.Write(title, Style.Title, Ink.Dark, x + Indent, y + (detail.Length > 0 ? 22 : 31), end);
         if (detail.Length > 0)
-            next = this.Write(detail, Style.Detail, Ink.Soft, x + Indent, next - 2, end);
+            next = stage.Write(detail, Style.Detail, Ink.Soft, x + Indent, next - 2, end);
         return Math.Max(next - 6, y + 52);
-    }
-
-    /// <summary>Writes as many lines as it takes.</summary>
-    /// <returns>The next line.</returns>
-    private float Write(string text, Style style, Vector4 colour, float x, float baseline, float end)
-    {
-        if (text.Length == 0)
-            return baseline;
-        foreach (var line in stage.Wrap(text, style, end - x))
-        {
-            stage.Write(line, style, colour, x, baseline);
-            baseline += style == Style.Detail ? 24 : 27;
-        }
-
-        return baseline;
-    }
-
-    /// <summary>Draws something that may need more room than there is.</summary>
-    /// <param name="draw">Gets the place to start and the right end, and returns where it stopped.</param>
-    private void InList(string id, float top, float bottom, Func<float, float, float, float> draw)
-    {
-        ImGui.SetCursorScreenPos(stage.At(Left, top));
-        using var list = ImRaii.Child(id, new Vector2(Right - Left, bottom - top) * stage.Scale);
-        if (!list)
-            return;
-        var start = stage.From(ImGui.GetCursorScreenPos());
-        var y = draw(start.X, start.Y, start.X + Right - Left - (ImGui.GetScrollMaxY() > 0 ? 18 : 6));
-        ImGui.SetCursorScreenPos(stage.At(start.X, start.Y));
-        ImGui.Dummy(new Vector2(1, (y - start.Y) * stage.Scale));
     }
 
     private string NameOf(uint item) => pieces.Shown(PieceKind.Gear, item).Name;

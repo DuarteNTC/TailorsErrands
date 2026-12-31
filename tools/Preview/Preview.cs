@@ -25,6 +25,7 @@ using TailorsErrands.Character;
 using TailorsErrands.Looks;
 using TailorsErrands.Owned;
 using TailorsErrands.Plates;
+using TailorsErrands.Ways;
 using TailorsErrands.Windows;
 
 /// <summary>Stands in for a service of Dalamud: answers what it is told to, and nothing for the rest.</summary>
@@ -196,6 +197,11 @@ internal static unsafe class Preview
         var saved = File.ReadAllText(Path.Combine(launcher, "pluginConfigs", "TailorsErrands.json"));
         var configuration = Newtonsoft.Json.JsonConvert.DeserializeObject<Configuration>(saved)!;
         configuration.WindowScale = scale;
+
+        // What the clicks below try needs a look with many pieces first, wherever the player has it by now.
+        configuration.Looks.Sort((a, b) => (GearIn(b), b.Added).CompareTo((GearIn(a), a.Added)));
+        configuration.Looks.ForEach(look => look.Pieces.ForEach(piece => piece.Removed = false));
+        static int GearIn(Look look) => look.Pieces.Count(piece => piece.Kind == PieceKind.Gear);
         var create = typeof(Plugin).GetMethod("CreateTags", BindingFlags.NonPublic | BindingFlags.Static)!.CreateDelegate<Func<ItemTags>>();
 
         // One of each: ready, in several places, with a retainer, missing.
@@ -222,7 +228,13 @@ internal static unsafe class Preview
         var art = new Art(textureProvider, log);
         var photos = new CardPhotos(textureProvider, data, log);
         var stage = new Stage(art, lettering);
-        var pieces = new PieceList(stage, create);
+        var createFinder = typeof(Plugin).GetMethod("CreateWayFinder", BindingFlags.NonPublic | BindingFlags.Static)!.CreateDelegate<Func<WayFinder>>();
+        Func<Need, bool?> has = Pretend;
+        var book = new WayBook(createFinder, need => has(need));
+        var pieces = new PieceList(stage, create, book);
+        var names = new EnglishNames(data);
+        var shown = string.Empty; // the last window of the game that was asked for
+        var ways = new WayView(stage, pieces, book, Fake.Of<IGuide>((method, given) => shown = $"{method.Name} {given[0]}"), names);
         var createMatcher = typeof(Plugin).GetMethod("CreateMatcher", BindingFlags.NonPublic | BindingFlags.Static)!.CreateDelegate<Func<LookMatcher>>();
         var importer = new LookImporter(new LinkReader(), createMatcher);
         var pretend = new PretendPlates();
@@ -232,9 +244,11 @@ internal static unsafe class Preview
         Wearer? wearer = new Wearer(8, 1);
         var player = Fake.Of<IPlayer>((method, _) => method.Name switch { "Read" => now, "Wearer" => wearer, "Worn" => worn, _ => null });
         var createWardrobe = typeof(Plugin).GetMethod("CreateWardrobe", BindingFlags.NonPublic | BindingFlags.Static)!.CreateDelegate<Func<Wardrobe>>();
-        var window = new MainWindow(configuration, importer, stage, pieces, plates, pictures, photos, preview, player, createWardrobe, new EnglishNames(data));
+        var window = new MainWindow(configuration, importer, stage, pieces, plates, ways, pictures, photos, preview, player, createWardrobe, names);
         window.OnOpen();
         ((Task)typeof(PieceList).GetField("tags", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(pieces)!).Wait();
+        while (book.Finder == null && !book.Failed)
+            Thread.Sleep(10);
 
         var looks = configuration.Looks.ToList();
         Shot("catalog", -1);
@@ -247,6 +261,7 @@ internal static unsafe class Preview
             Shot($"look-{i + 1}", i, i == 0 ? new Vector2(400, 600) : null);
         }
 
+        DrawWays();
         RemovePieces();
         MoveCharacter();
         DrawPlates();
@@ -257,10 +272,10 @@ internal static unsafe class Preview
         problem = "Your character shows up here outside of duties, cutscenes and group pose.";
         Shot("no-character", 0);
 
-        var names = looks.Select(look => look.Picture).ToList();
+        var photosBefore = looks.Select(look => look.Picture).ToList();
         looks.ForEach(look => look.Picture = string.Empty);
         Shot("catalog-new", -1);
-        looks.Zip(names).ToList().ForEach(pair => pair.First.Picture = pair.Second);
+        looks.Zip(photosBefore).ToList().ForEach(pair => pair.First.Picture = pair.Second);
         configuration.Looks.Insert(0, new Look { Title = "The Extraordinarily Long Name of a Glamour", Author = "Somebody With A Very Long Name", Pieces = looks[0].Pieces, Picture = looks[1].Picture });
         configuration.Looks.Insert(1, new Look { Title = "雪の国の仕立て屋", Author = "お針子さん", Pieces = looks[1].Pieces, Picture = looks[0].Picture });
         configuration.Looks.Insert(2, new Look { Pieces = looks[2].Pieces.Take(1).ToList() });
@@ -296,6 +311,92 @@ internal static unsafe class Preview
 
         void Dress(int look) => character = pictures.Find(looks[look]) is { } photo ? (Load(photo).Handle, Vector2.One) : null;
 
+        // Somebody in the middle of the story, who is good with a needle and has not opened their achievements.
+        static bool? Pretend(Need need) => need.Kind switch
+        {
+            NeedKind.Achievement => null,
+            NeedKind.Event or NeedKind.Book or NeedKind.Series => false,
+            NeedKind.Quest => need.Id % 3 != 0,
+            NeedKind.Duty => need.Id % 4 != 0,
+            NeedKind.Level => need.Id % 1000 < 90,
+            _ => true,
+        };
+
+        // The page about a piece, for each kind of way.
+        void DrawWays()
+        {
+            const string FirstOne = "ways-";
+            if (!IsWanted(FirstOne))
+                return;
+            Dress(0);
+            Vector2 back = new(290, 283), first = new(800, 390);
+            uint[] some = [13775, 11784, 33953, 22762, 26461, 29387, 20507, 41586, 33069, 32649, 43288, 38224, 45048, 41582, 47926, 41579, 52413, 40108, 40347, 4245, 30176];
+            var many = new Look { Title = "Some of each", Pieces = [.. some.Select(item => new LookPiece { Kind = PieceKind.Gear, Id = item, Name = names.Of(PieceKind.Gear, item), Dyes = [1, 0] })] };
+            many.Pieces.Add(looks.SelectMany(look => look.Pieces).First(piece => piece.Kind == PieceKind.Facewear));
+            configuration.Looks.Add(many);
+            Shot("ways-list", configuration.Looks.Count - 1, first);
+            foreach (var piece in many.Pieces)
+            {
+                ways.Open(many, piece);
+                Shot($"ways-{piece.Id}", -2);
+            }
+
+            // To the coffer, on to what it is traded for, and back again step by step.
+            many.Pieces.RemoveAll(piece => piece.Id != 33069);
+            Click(first);
+            Shot("ways-coffer-hover", -2, new Vector2(800, 430));
+            Click(new Vector2(800, 430));
+            Shot("ways-coffer", -2);
+            Click(new Vector2(995, 468));
+            Expect("the button for the map", "ShowOnMap Enie, The Firmament (12.1, 14.0)", shown);
+            Click(back);
+            Expect("one step back", true, ways.IsOpen(many));
+            Click(back);
+            Expect("back to the look", false, ways.IsOpen(many));
+
+            // Another piece that looks the same, first from the store and then one the player has.
+            Click(first);
+            Click(new Vector2(995, 518));
+            Expect("the one that looks the same", "25359 Boltfiend's Swallowtail", $"{many.Pieces[0].Id} {many.Pieces[0].Name}");
+            Expect("it is saved", 1, saves);
+            Expect("back to the look with it", false, ways.IsOpen(many));
+
+            // What the player has can be better than any way: another piece that looks the same, and the coffer a piece comes in.
+            var finder = book.Finder!;
+            var coffer = book.Of(33069)[0].Way.Container;
+            now = new Belongings();
+            now.Add(finder.LikeIt(26461).First(), new Place(Storage.GlamourDresser));
+            now.Add(coffer, new Place(Storage.Inventory));
+            var gone = data.GetExcelSheet<Lumina.Excel.Sheets.Item>().First(item => WayFinder.IsPiece(item) && finder.IsGone(item.RowId)).RowId;
+            some = [26461, 33069, gone, finder.LikeIt(40108).First(), 32649];
+            many.Pieces = [.. some.Select(item => new LookPiece { Kind = PieceKind.Gear, Id = item, Name = names.Of(PieceKind.Gear, item) })];
+            Shot("ways-instead", -2);
+            foreach (var piece in many.Pieces.Take(4))
+            {
+                ways.Open(many, piece);
+                Shot($"ways-instead-{piece.Id}", -2);
+            }
+
+            // Before everything is read, and when that is not possible.
+            var reading = typeof(WayBook).GetField("finder", BindingFlags.NonPublic | BindingFlags.Instance)!;
+            var done = reading.GetValue(book);
+            reading.SetValue(book, new TaskCompletionSource<WayFinder>().Task);
+            Shot("ways-reading", -2);
+            reading.SetValue(book, Task.FromException<WayFinder>(new IOException()));
+            Shot("ways-failed", -2);
+            Click(back);
+            Shot("ways-reading-list", -2);
+            reading.SetValue(book, done);
+            now = having;
+            configuration.Looks.Remove(many);
+
+            static void Expect(string what, object wanted, object actual)
+            {
+                if (!wanted.Equals(actual))
+                    throw new InvalidOperationException($"{what}: {actual}, expected {wanted}");
+            }
+        }
+
         // Takes pieces out of a look and puts them back by clicking, with rows of the same height and more of them than fit. Then what it looks like.
         void RemovePieces()
         {
@@ -304,6 +405,7 @@ internal static unsafe class Preview
                 return;
             Vector2 removed = new(750, 338), second = new(800, 466), last = new(800, 880), putBack = new(990, 397);
             var many = new Look { Pieces = [.. Enumerable.Range(0, 14).Select(number => new LookPiece { Name = $"Piece {number}" })] };
+            saves = 0;
             Private("open").SetValue(window, many);
             Click(second);
             Expect("a click without Ctrl", "", 0);
@@ -479,11 +581,12 @@ internal static unsafe class Preview
             Page("plate-saved", PlateWindowState.Plates, 12, null, true);
 
             // A look with facewear, complete.
-            pretend.InDresser.AddRange(looks[4].Pieces.Select((piece, at) => new StoredPiece(Storage.GlamourDresser, (uint)(at + 50), piece.Id, default)));
+            var faced = looks.FindIndex(look => look.Pieces.Any(piece => piece.Kind == PieceKind.Facewear));
+            pretend.InDresser.AddRange(looks[faced].Pieces.Select((piece, at) => new StoredPiece(Storage.GlamourDresser, (uint)(at + 50), piece.Id, default)));
             pretend.Bag[52254] = 9;
-            Dress(4);
-            Open(looks[4], PlateWindowState.Plates, 15);
-            Shot("plate-facewear", 4);
+            Dress(faced);
+            Open(looks[faced], PlateWindowState.Plates, 15);
+            Shot("plate-facewear", faced);
             maker.Reset();
             typeof(PlateView).GetField("open", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(plates, null);
             now = having;
@@ -551,7 +654,7 @@ internal static unsafe class Preview
             Type("brioso gil");
             Click(Cell(0, 0));
             Expect("one from the search", "Brioso Gilet:0:0", 1);
-            Shot("atelier-search", -1);
+            Shot("atelier-search", -1, Cell(0, 0));
             Click(Dye(0, 2, 1));
             Click(Swatch(4, 0)); // Slate Grey
             Expect("the second dye", "Brioso Gilet:0:5", 1);

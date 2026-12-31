@@ -2,7 +2,7 @@
 <Project Sdk="Dalamud.NET.Sdk/15.0.0">
   <PropertyGroup>
     <!-- The release tag must match this version: 0.1.0.0 is released with tag v0.1.0.0 -->
-    <Version>0.10.1.0</Version>
+    <Version>0.11.0.0</Version>
 
     <!-- Plugin manifest. DalamudPackager turns these into TailorsErrands.json at build time. -->
     <Name>Tailor's Errands</Name>
@@ -15,7 +15,9 @@ Commands:
     <RepoUrl>https://github.com/DuarteNTC/TailorsErrands</RepoUrl>
     <IconUrl>https://raw.githubusercontent.com/DuarteNTC/TailorsErrands/main/images/icon.png</IconUrl>
     <Tags>utility</Tags>
-    <Changelog>New: the atelier behind the scissors on the left makes looks of your own from every piece and dye in the game, whether you own it or not. Edit an imported look in it, and export your own as text for a friend or line by line for Eorzea Collection. A button puts a look you have on one of your 20 glamour plates, and the game asks you before it saves. The window is a tailor's book now, your looks are its catalog, and an open look shows your character wearing it, to turn, move and look at up close. Hold Ctrl and click a piece to remove it from a look, and put it back from the Removed tab. Sync reads everything you own again and lists which storages are up to date and which ones to open. Fixed: pieces shown as in the armoire that are no longer there. Open your armoire once so the plugin can remember what is in it.</Changelog>
+    <Changelog>New: find out how to get every piece. A look shows the best way for each piece you lack, and a click on the piece lists all of them with the price, the place and what has to be done first: vendors, trades, the market board, recipes, quests, duties, events, the online store and more. Buttons open the map, your crafting log or the Duty Finder at the right place. If you have another piece that looks the same, the look says so, and "Use it" puts that one into it.
+
+Also: the atelier behind the scissors on the left makes looks of your own from every piece and dye in the game, whether you own it or not. Edit an imported look in it, and export your own as text for a friend or line by line for Eorzea Collection. A button puts a look you have on one of your 20 glamour plates, and the game asks you before it saves. The window is a tailor's book now, your looks are its catalog, and an open look shows your character wearing it, to turn, move and look at up close. Hold Ctrl and click a piece to remove it from a look, and put it back from the Removed tab. Sync reads everything you own again and lists which storages are up to date and which ones to open. Fixed: pieces shown as in the armoire that are no longer there. Open your armoire once so the plugin can remember what is in it.</Changelog>
   </PropertyGroup>
 
   <ItemGroup>

@@ -7,6 +7,10 @@ using TailorsErrands.Looks;
 
 namespace TailorsErrands.Windows;
 
+/// <summary>What stands in front of a few words: one of the marks of the design, or else an icon of the game.</summary>
+/// <param name="IsItem">The icon is the picture of an item, not a symbol.</param>
+public readonly record struct Sign(string Mark, uint Icon = 0, bool IsItem = false);
+
 /// <summary>Draws the window. Every place and size is given in pixels of the picture of the design, see <see cref="Art"/>.</summary>
 public sealed class Stage(Art art, ILettering lettering)
 {
@@ -153,6 +157,28 @@ public sealed class Stage(Art art, ILettering lettering)
             Canvas.AddImage(texture.Handle, Round(this.At(x, y)), Round(this.At(x + side, y + side)));
     }
 
+    /// <summary>An icon that stands for something, such as a vendor or a dungeon.</summary>
+    public void Symbol(uint icon, float x, float y, float side)
+    {
+        var air = icon is >= 61000 and < 63000 ? 0 : 0.2f * side; // the others have no frame, and much air around them
+        this.Bare(icon, x - air, y - air, side + (2 * air));
+    }
+
+    /// <summary>Words with a small sign in front of them.</summary>
+    /// <returns>The next line.</returns>
+    public float Signed(Sign sign, string words, Vector4 colour, float x, float baseline, float end)
+    {
+        const float Side = 24;
+        var top = baseline - 19;
+        if (sign.Mark.Length > 0)
+            this.Part($"{sign.Mark}-small", x - 1, top);
+        else if (sign.IsItem)
+            this.Icon(sign.Icon, x, top + 1, Side - 2);
+        else
+            this.Symbol(sign.Icon, x - 1, top, Side);
+        return this.Write(words, Style.Detail, colour, x + 29, baseline, end);
+    }
+
     /// <summary>Around what is chosen.</summary>
     public void Frame(float x, float y, float width, float height, float rounding)
     {
@@ -208,6 +234,21 @@ public sealed class Stage(Art art, ILettering lettering)
         Canvas.AddText(current, size, place, ImGui.GetColorU32(colour), text);
     }
 
+    /// <summary>Writes as many lines as it takes.</summary>
+    /// <returns>The next line.</returns>
+    public float Write(string text, Style style, Vector4 colour, float x, float baseline, float end)
+    {
+        if (text.Length == 0)
+            return baseline;
+        foreach (var line in this.Wrap(text, style, end - x))
+        {
+            this.Write(line, style, colour, x, baseline);
+            baseline += style == Style.Detail ? 24 : 27;
+        }
+
+        return baseline;
+    }
+
     public float WidthOf(string text, Style style)
     {
         using var font = this.Use(style, text, out var size);
@@ -247,6 +288,20 @@ public sealed class Stage(Art art, ILettering lettering)
 
         lines.Add(line);
         return lines;
+    }
+
+    /// <summary>A part of the page that scrolls when it needs more room than there is.</summary>
+    /// <param name="draw">Gets the place to start and the right end, and returns where it stopped.</param>
+    public void List(string id, float left, float top, float width, float height, Func<float, float, float, float> draw)
+    {
+        ImGui.SetCursorScreenPos(this.At(left, top));
+        using var list = ImRaii.Child(id, new Vector2(width, height) * this.Scale);
+        if (!list)
+            return;
+        var start = this.From(ImGui.GetCursorScreenPos());
+        var y = draw(start.X, start.Y, start.X + width - (ImGui.GetScrollMaxY() > 0 ? 18 : 6));
+        ImGui.SetCursorScreenPos(this.At(start.X, start.Y));
+        ImGui.Dummy(new Vector2(1, (y - start.Y) * this.Scale));
     }
 
     /// <summary>A place that reacts to the mouse.</summary>

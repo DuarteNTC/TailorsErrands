@@ -1,9 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json;
 using Lumina.Excel;
 using Lumina.Excel.Sheets;
+using TailorsErrands.Ways;
 
 namespace TailorsErrands.Looks;
 
@@ -14,8 +14,8 @@ namespace TailorsErrands.Looks;
 public readonly record struct Tags(bool OnlineStore, string? Event, bool Seasonal);
 
 /// <summary>
-/// Knows which items come from events and from the online store. The events are read from the game. The store is not in the game data, so that list
-/// comes from LuminaSupplemental, see tools/make_data.py.
+/// Knows which items come from events and from the online store. The events are read from the game. Of the store it only has the newest things, for its
+/// fitting room, so the list in <see cref="Supplement"/> has the others.
 /// </summary>
 public sealed class ItemTags
 {
@@ -30,9 +30,9 @@ public sealed class ItemTags
 
     public ItemTags(
         ExcelSheet<Item> englishItems, ExcelSheet<Quest> quests, ExcelSheet<GilShop> gilShops, SubrowExcelSheet<GilShopItem> gilShopItems,
-        ExcelSheet<SpecialShop> specialShops, ExcelSheet<Glasses> glasses)
+        ExcelSheet<SpecialShop> specialShops, ExcelSheet<Glasses> glasses, ExcelSheet<FittingShopItemSet> fittingRoom)
     {
-        this.store = ReadStore();
+        this.store = [.. Supplement.ReadStore().Keys, .. fittingRoom.SelectMany(set => set.Item).Select(item => item.RowId)];
 
         // 1. Rewards of event quests.
         var festivals = new Dictionary<uint, (string Name, bool Seasonal)>();
@@ -122,13 +122,6 @@ public sealed class ItemTags
 
     /// <summary>The item that unlocks a facewear or fashion accessory, 0 if there is none.</summary>
     public uint UnlockItem(PieceKind kind, uint id) => this.unlockedBy.GetValueOrDefault((kind, id));
-
-    private static HashSet<uint> ReadStore()
-    {
-        using var stream = typeof(ItemTags).Assembly.GetManifestResourceStream("store-items.json")!;
-        using var data = JsonDocument.Parse(stream);
-        return data.RootElement.GetProperty("Items").EnumerateArray().Select(item => item.GetUInt32()).ToHashSet();
-    }
 
     private void Add(uint item, (string Name, bool Seasonal) name)
     {
