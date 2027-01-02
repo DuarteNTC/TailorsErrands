@@ -56,4 +56,8 @@ public interface IMarket
     /// <summary>What an item costs. Null while that is not known. It is looked up in the background then.</summary>
     /// <param name="item">Something that can be sold there.</param>
     Quote? Find(uint item);
+
+    /// <summary>Takes in what the character sees on the market board where they are. Nothing is newer than that.</summary>
+    /// <param name="price">For one, with tax. 0 if nobody sells one there.</param>
+    void Learn(uint item, uint price);
 }

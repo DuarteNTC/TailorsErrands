@@ -225,6 +225,8 @@ AtelierChecks.Run(game, matcher, (name, actual, expected) => Check($"atelier: {n
 var finder = WayChecks.Run(game, tags, (name, actual, expected) => Check($"ways: {name}", actual, expected));
 MarketChecks.Run(game, finder, (name, actual, expected) => Check($"market: {name}", actual, expected));
 new ErrandChecks(game, tags, finder, (name, actual, expected) => Check($"errands: {name}", actual, expected)).Run();
+AutomationChecks.Run(game, (name, actual, expected) => Check($"automation: {name}", actual, expected));
+AttentionChecks.Run((name, actual, expected) => Check($"attention: {name}", actual, expected));
 CameraChecks.Run((name, actual, expected) => Check($"camera: {name}", actual, expected));
 
 // Glamour plates, first without the game and then the parts of its data they need.

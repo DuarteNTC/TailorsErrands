@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Dalamud.Configuration;
+using TailorsErrands.Automation;
 using TailorsErrands.Looks;
 
 namespace TailorsErrands;
@@ -22,6 +23,12 @@ public class Configuration : IPluginConfiguration
 
     /// <summary>Whether to look up prices on Universalis.</summary>
     public bool MarketPrices { get; set; } = true;
+
+    /// <summary>Who came along to the last duty that the plugin ran.</summary>
+    public Company Company { get; set; }
+
+    /// <summary>How much more than the known price the plugin may pay on the market board, in percent.</summary>
+    public int ExtraCost { get; set; } = 10;
 
     /// <summary>By retainer. The game only knows the names after a summoning bell was used.</summary>
     public Dictionary<ulong, string> RetainerNames { get; set; } = [];

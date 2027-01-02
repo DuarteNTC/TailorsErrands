@@ -10,6 +10,9 @@ internal sealed class PretendMarket : IMarket
     /// <summary>Everything somebody wanted to know the price of.</summary>
     public HashSet<uint> Asked { get; } = [];
 
+    /// <summary>What somebody saw at the market board.</summary>
+    public List<(uint Item, uint Price)> Learned { get; } = [];
+
     public MarketState State { get; set; } = MarketState.Ready;
 
     public int Version { get; set; }
@@ -19,4 +22,6 @@ internal sealed class PretendMarket : IMarket
         this.Asked.Add(item);
         return this.Knows(item);
     }
+
+    public void Learn(uint item, uint price) => this.Learned.Add((item, price));
 }

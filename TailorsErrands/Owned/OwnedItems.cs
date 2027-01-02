@@ -143,13 +143,16 @@ public sealed unsafe class OwnedItems : IPlayer
     }
 
     // The game counts money and what the character carries. The rest is known from the last reading, which may be a second old.
-    public uint CountOf(uint item)
+    public uint CountOf(uint item) => Math.Max(this.Carried(item), this.last?.CountOf(item) ?? 0);
+
+    /// <summary>How many of an item the character has with them.</summary>
+    public uint Carried(uint item)
     {
         var inventory = InventoryManager.Instance();
         if (inventory == null || item == 0)
             return 0;
         var carried = inventory->GetInventoryItemCount(item) + (this.comesInHighQuality.Contains(item) ? inventory->GetInventoryItemCount(item, true) : 0);
-        return Math.Max((uint)Math.Max(carried, 0), this.last?.CountOf(item) ?? 0);
+        return (uint)Math.Max(carried, 0);
     }
 
     public Wearer? Wearer()

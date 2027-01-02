@@ -55,6 +55,10 @@ internal static class AtelierChecks
         })
             check($"who can wear all of {string.Join(" and ", rows)}", Who(rows), expected);
 
+        string Glamour(params (Slot Slot, string Text, string Job)[] worn) => wardrobe.NameOf(wardrobe.JobsForGlamour(worn.Select(one => wardrobe.Find(new Wish(one.Slot, one.Text, Job(one.Job), false, Sorting.Newest))[0])));
+        check("clothes of two jobs as a glamour", Glamour((Slot.Body, "", "PLD"), (Slot.Legs, "", "WHM")), "Every job");
+        check("with a weapon", Glamour((Slot.Body, "", "WHM"), (Slot.MainHand, "kotetsu", "SAM")), "SAM");
+
         var (woman, man) = (new Wearer(8, 1), new Wearer(1, 0));
         string Fits(string name) => $"{wardrobe.Fits(Named(wardrobe, name), woman)} {wardrobe.Fits(Named(wardrobe, name), man)}";
         check("clothes for everybody", Fits("Brioso Gilet"), "True True");

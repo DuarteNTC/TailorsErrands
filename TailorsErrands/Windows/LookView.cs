@@ -6,10 +6,10 @@ using TailorsErrands.Looks;
 namespace TailorsErrands.Windows;
 
 /// <summary>
-/// One look: the player's character in it on a large card, and next to it the pieces, what is left to do for them, how to get one of them, or what the player does
-/// with the look: craft a plate, export it.
+/// One look: the player's character in it on a large card, and next to it the pieces, what is left to do for them, how to get one of them, or what the player or the
+/// plugin does with the look: run an errand, craft a plate, export it.
 /// </summary>
-public sealed class LookView(Stage stage, PieceList pieces, CharacterBox box, PlateView plates, ExportView export, WayView ways, ErrandView errands)
+public sealed class LookView(Stage stage, PieceList pieces, CharacterBox box, PlateView plates, ExportView export, WayView ways, ErrandView errands, RunView runs)
 {
     // What is shown of the look that is open. Another one starts with its pieces.
     private (Look? Of, Tab Tab) shown;
@@ -40,6 +40,12 @@ public sealed class LookView(Stage stage, PieceList pieces, CharacterBox box, Pl
     {
         const float Middle = 283;
         var x = 241f;
+        if (runs.IsOpen(look))
+        {
+            runs.DrawHeading(x, Middle);
+            return Choice.Stay;
+        }
+
         if (plates.IsOpen(look))
         {
             plates.DrawHeading(x, Middle);
@@ -91,6 +97,12 @@ public sealed class LookView(Stage stage, PieceList pieces, CharacterBox box, Pl
             var owned = pieces.Belongings == null ? "" : have == all ? "\nYou have every piece." : $"\nYou have {have} of {all} pieces.";
             var by = look.Author.Length == 0 ? author : look.Own ? $"{author}, after a look by {look.Author}" : $"by {author}";
             stage.Tooltip($"{title}\n{by}{owned}{(ready > 0 ? $"\n{ready} can go on a glamour plate right away." : "")}");
+        }
+
+        if (runs.IsOpen(look))
+        {
+            runs.Draw();
+            return false;
         }
 
         if (plates.IsOpen(look))

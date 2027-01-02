@@ -7,12 +7,14 @@ using Dalamud.Game.Addon.Lifecycle;
 using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
 using Dalamud.Game.Chat;
 using Dalamud.Game.Command;
+using Dalamud.Game.DutyState;
 using Dalamud.Interface.Windowing;
 using Dalamud.IoC;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using Lumina.Excel;
 using Lumina.Excel.Sheets;
+using TailorsErrands.Automation;
 using TailorsErrands.Character;
 using TailorsErrands.Looks;
 using TailorsErrands.Market;
@@ -40,6 +42,9 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] internal static ICondition Condition { get; private set; } = null!;
     [PluginService] internal static IObjectTable ObjectTable { get; private set; } = null!;
     [PluginService] internal static IPlayerState PlayerState { get; private set; } = null!;
+    [PluginService] internal static IPartyList PartyList { get; private set; } = null!;
+    [PluginService] internal static IDutyState DutyState { get; private set; } = null!;
+    [PluginService] internal static ISigScanner SigScanner { get; private set; } = null!;
     [PluginService] internal static ITextureReadbackProvider TextureReadback { get; private set; } = null!;
     [PluginService] internal static IFramework Framework { get; private set; } = null!;
     [PluginService] internal static IChatGui ChatGui { get; private set; } = null!;
@@ -57,6 +62,9 @@ public sealed class Plugin : IDalamudPlugin
     private readonly Lettering lettering;
     private readonly CardPhotos photos;
     private readonly PlateMaker plateMaker;
+    private readonly GameAdventurer adventurer;
+    private readonly RealmTraveller traveller = new(PluginInterface, Framework, ClientState, DataManager, Log);
+    private readonly Runner runner;
     private long nextUpdate;
 
     // Runs off the main thread: game objects (IObjectTable etc.) are not accessible in here.
@@ -78,19 +86,23 @@ public sealed class Plugin : IDalamudPlugin
         var guidepost = new Guidepost(stage, book, new GameGuide(GameGui));
         var ways = new WayView(stage, pieces, book, guidepost, names);
         this.plateMaker = CreatePlateMaker(new GamePlateWindow(this.owned));
+        this.adventurer = new GameAdventurer(ObjectTable, Condition, PlayerState, PartyList, SigScanner, Log, this.owned);
+        this.runner = new Runner(() => Environment.TickCount64, line => Log.Information("{Line}", line), line => ChatGui.Print(line, "Tailor's Errands"));
+        var runs = new RunView(stage, pieces, this.runner, this.CreateCrew(), configuration);
         this.mainWindow = new MainWindow(configuration, new LookImporter(this.linkReader, CreateMatcher), stage, pieces, new PlateView(stage, pieces, this.plateMaker, this.owned.ArmoireTakes),
-            ways, new ErrandView(stage, pieces, book, guidepost, ways, names), pictures, this.photos, this.preview, this.owned, CreateWardrobe, names);
+            ways, new ErrandView(stage, pieces, book, guidepost, ways, runs, names), runs, pictures, this.photos, this.preview, this.owned, CreateWardrobe, names);
         this.windowSystem.AddWindow(this.mainWindow);
 
         // Subscribe last. If the constructor throws, Dispose is never called and subscriptions would leak.
         CommandManager.AddHandler(CommandName, new CommandInfo(this.OnCommand)
         {
-            HelpMessage = "Open the main window. Add the link of a glamour to import it.",
+            HelpMessage = "Open the main window. Add the link of a glamour to import it, or \"stop\" to end an errand that the plugin runs for you.",
         });
         AddonLifecycle.RegisterListener(AddonEvent.PostSetup, "RetainerList", this.OnRetainerList);
         AddonLifecycle.RegisterListener(AddonEvent.PostSetup, OwnedItems.SaddlebagWindows, this.OnSaddlebagOpening);
         AddonLifecycle.RegisterListener(AddonEvent.PreFinalize, StorageWindows, this.OnStorageClosing);
         ClientState.Logout += this.OnLogout;
+        DutyState.DutyCompleted += this.OnDutyCompleted;
         ChatGui.LogMessage += this.OnLogMessage;
         Framework.Update += this.OnUpdate;
         PluginInterface.UiBuilder.Draw += this.windowSystem.Draw;
@@ -102,11 +114,13 @@ public sealed class Plugin : IDalamudPlugin
 
     public void Dispose()
     {
+        this.runner.Stop("The plugin was closed.");
         PluginInterface.UiBuilder.OpenMainUi -= this.ToggleMainUi;
         PluginInterface.UiBuilder.Draw -= this.windowSystem.Draw;
         Framework.Update -= this.OnUpdate;
         ChatGui.LogMessage -= this.OnLogMessage;
         AddonLifecycle.UnregisterListener(this.OnRetainerList, this.OnSaddlebagOpening, this.OnStorageClosing);
+        DutyState.DutyCompleted -= this.OnDutyCompleted;
         ClientState.Logout -= this.OnLogout;
         CommandManager.RemoveHandler(CommandName);
         this.windowSystem.RemoveAllWindows();
@@ -166,6 +180,17 @@ public sealed class Plugin : IDalamudPlugin
         return new PlateMaker(window, item => items.GetRowOrDefault(item)?.DyeCount ?? 0, dye => PlatePlan.DyesFor(stains.GetRow(dye)), () => Environment.TickCount64, line => Log.Information("{Line}", line));
     }
 
+    private Crew CreateCrew() => new(
+        this.adventurer,
+        this.traveller,
+        new GameMarketBoard(ObjectTable, DataManager),
+        new AutoDutyHelper(PluginInterface, CommandManager),
+        this.prices,
+        duty => DutyFacts.Read(DataManager.GameData, duty),
+        world => DataManager.GetExcelSheet<World>().GetRowOrDefault(world)?.Name.ToString() ?? "another world",
+        new Hush(PluginInterface).Set,
+        line => Log.Information("{Line}", line));
+
     // At a summoning bell, also while the window is closed.
     private void OnRetainerList(AddonEvent type, AddonArgs args) => this.owned.LearnRetainers();
 
@@ -179,10 +204,18 @@ public sealed class Plugin : IDalamudPlugin
         this.owned.Read();
     }
 
-    private void OnLogout(int type, int code) => this.owned.OnLogout();
+    private void OnLogout(int type, int code)
+    {
+        if (!this.traveller.IsOnTheWay) // the way to another data center may look like this
+            this.runner.Stop("You logged out.");
+        this.owned.OnLogout();
+    }
+
+    private void OnDutyCompleted(IDutyStateEventArgs args) => this.adventurer.OnDutyDone();
 
     private void OnLogMessage(ILogMessage message)
     {
+        this.runner.Hear(message.LogMessageId);
         if (message.LogMessageId != PlateSaved)
             return;
         message.TryGetIntParameter(0, out var number);
@@ -196,6 +229,7 @@ public sealed class Plugin : IDalamudPlugin
             return;
         this.nextUpdate = Environment.TickCount64 + 100;
         this.plateMaker.Update();
+        this.runner.Update();
         this.prices.Update();
     }
 
@@ -205,6 +239,8 @@ public sealed class Plugin : IDalamudPlugin
     {
         if (string.IsNullOrWhiteSpace(arguments))
             this.mainWindow.Toggle();
+        else if (arguments.Trim().Equals("stop", StringComparison.OrdinalIgnoreCase))
+            this.runner.Stop();
         else
             this.mainWindow.OpenWith(arguments);
     }

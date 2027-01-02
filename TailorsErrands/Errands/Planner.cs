@@ -366,6 +366,7 @@ public sealed class Planner
             {
                 Prices = Together(same.SelectMany(task => task.Prices)),
                 Chance = same.First().Chance,
+                World = same.First().Way?.World ?? 0,
                 Where = isMarket && stop.Count > 1 ? this.WhereToBuy(same.First(), notes) : string.Empty,
             }).ToList();
         if (way == null)

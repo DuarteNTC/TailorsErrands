@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 using Lumina;
 using Lumina.Excel.Sheets;
@@ -27,6 +29,7 @@ internal static class MarketChecks
     {
         Answers(check);
         Questions(check);
+        Lessons(check);
         Choices(check);
         Ways(game, finder, check);
     }
@@ -49,11 +52,12 @@ internal static class MarketChecks
         long now = 5_000_000;
         var world = Gilgamesh;
         var isOn = true;
-        var asked = new List<string>(); // since the last look at it
+        var asked = new ConcurrentQueue<string>(); // since the last look at it
         var answer = new TaskCompletionSource<string?>();
+        var isOpen = false; // a question was asked and has no answer yet
         var prices = new MarketPrices((on, items) =>
         {
-            asked.Add($"{on}: {(items.Count > 5 ? items.Count : string.Join(",", items))}");
+            asked.Enqueue($"{on}: {(items.Count > 5 ? items.Count : string.Join(",", items))}");
             return answer.Task;
         }, () => world, () => isOn, () => now, _ => { });
 
@@ -131,28 +135,94 @@ internal static class MarketChecks
         {
             now += time;
             prices.Update();
-            Task.Delay(20).Wait(); // the question is asked in the background
+
+            // A question is asked in the background. On a busy computer that takes a while to begin.
+            if (isOpen)
+                Task.Delay(20).Wait();
+            else if (prices.State == MarketState.Asking)
+                SpinWait.SpinUntil(() => !asked.IsEmpty, 10_000);
+            isOpen |= !asked.IsEmpty;
             var news = string.Join(" + ", asked);
             asked.Clear();
             return news;
         }
 
-        void Reply(string text) => End(() => answer.SetResult(text));
+        void Reply(string text) => End(open => open.SetResult(text));
 
-        void Fail() => End(() => answer.SetException(new HttpRequestException("no connection")));
+        void Fail() => End(open => open.SetException(new HttpRequestException("no connection")));
 
-        void End(System.Action how)
+        void End(Action<TaskCompletionSource<string?>> how)
         {
-            var last = prices.Version;
-            how();
+            var (last, open) = (prices.Version, answer);
+            (answer, isOpen) = (new TaskCompletionSource<string?>(), false); // the next question may come at once
+            how(open);
             for (var i = 0; i < 1000 && prices.Version == last; i++)
             {
                 Task.Delay(1).Wait();
                 prices.Update();
             }
-
-            answer = new TaskCompletionSource<string?>();
         }
+    }
+
+    // What the character sees at a market board counts more than what somebody else saw there before.
+    private static void Lessons(Action<string, object?, object?> check)
+    {
+        long now = 5_000_000;
+        var world = Gilgamesh;
+        var questions = 0;
+        var prices = new MarketPrices((_, _) =>
+        {
+            questions++;
+            return Task.FromResult<string?>(Sample);
+        }, () => world, () => true, () => now, _ => { });
+        string Of(uint item) => prices.Find(item) is { } quote ? string.Join(" / ", new[] { quote.Here, quote.Near, quote.Far }.Select(listing => listing == null ? "-" : $"{listing.Price} on {listing.World}")) : "unknown";
+
+        // What a page that is open does for a while.
+        string Wait(long time, uint item)
+        {
+            var before = questions;
+            for (var end = now + time; now < end; now += 1_000)
+            {
+                prices.Find(item);
+                prices.Update();
+                for (var i = 0; i < 1000 && prices.State == MarketState.Asking; i++)
+                {
+                    Task.Delay(1).Wait();
+                    prices.Update();
+                }
+            }
+
+            return $"{questions - before} asked";
+        }
+
+        string Learn(uint item, uint price)
+        {
+            prices.Learn(item, price);
+            return Of(item);
+        }
+
+        check("what others saw", $"{Wait(1_000, 9293)}: {Of(9293)}", "1 asked: 1365 on 63 / 313 on 65 / 105 on 95");
+        var version = prices.Version;
+        check("cheaper here than they said", $"{Learn(9293, 900)} {prices.Version > version}", "900 on 63 / 313 on 65 / 105 on 95 True");
+        check("cheaper than anywhere near", Learn(9293, 300), "300 on 63 / 300 on 63 / 105 on 95");
+        check("no need to ask", Wait(10 * 60_000, 9293), "0 asked");
+        check("that one is gone", Learn(9293, 400), "400 on 63 / 400 on 63 / 105 on 95");
+        check("so somebody else may be cheaper now", $"{Wait(59_000, 9293)}, {Wait(2_000, 9293)}: {Of(9293)}", "0 asked, 1 asked: 1365 on 63 / 313 on 65 / 105 on 95");
+        prices.Learn(9293, 300);
+        check("nobody sells it here any more", $"{Learn(9293, 0)}, {Wait(61_000, 9293)}: {Of(9293)}", "- / - / 105 on 95, 1 asked: 1365 on 63 / 313 on 65 / 105 on 95");
+
+        world = Midgardsormr;
+        check("on a world nobody asked about", Learn(9293, 250), "250 on 65 / 250 on 65 / 250 on 65");
+        world = Gilgamesh;
+        check("back home it is the one near", Of(9293), "1365 on 63 / 250 on 65 / 105 on 95");
+        world = Halicarnassus;
+        prices.Learn(9293, 10);
+        world = Gilgamesh;
+        check("but nobody knows how far away another one is", Of(9293), "1365 on 63 / 250 on 65 / 105 on 95");
+        world = 0;
+        version = prices.Version;
+        prices.Learn(9293, 1);
+        check("nobody is logged in to see something", prices.Version, version);
     }
 
     private static void Choices(Action<string, object?, object?> check)

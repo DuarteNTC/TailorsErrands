@@ -14,7 +14,7 @@ namespace TailorsErrands.Windows;
 public sealed class PlateView(Stage stage, PieceList pieces, PlateMaker maker, Func<uint, bool> armoireTakes)
 {
     private const float Left = 578, Right = 1040, Top = 318, Bottom = 910;
-    private const float Indent = 50; // of the words next to a mark
+    private const float Indent = Stage.RowIndent;
     private const string Label = "Craft glamour plate";
 
     private Look? open;
@@ -62,7 +62,7 @@ public sealed class PlateView(Stage stage, PieceList pieces, PlateMaker maker, F
     {
         this.Read(look);
         if (this.failed)
-            this.Row("mark-none", "Could not read your glamour plates", "The game may have been updated.", Left, Top, Right);
+            stage.Row("mark-none", "Could not read your glamour plates", "The game may have been updated.", Left, Top, Right);
         else if (maker.Step != PlateStep.Idle)
             this.DrawResult(look);
         else if (this.game == PlateWindowState.Plates)
@@ -138,7 +138,7 @@ public sealed class PlateView(Stage stage, PieceList pieces, PlateMaker maker, F
         var (ready, toStore, missing) = this.Sort(look);
         if (toStore.Count > 0)
         {
-            y = this.Row("mark-old", "Put these in your glamour dresser first", string.Empty, x, y, end);
+            y = stage.Row("mark-old", "Put these in your glamour dresser first", string.Empty, x, y, end);
             foreach (var piece in toStore)
                 y = this.DrawPiece(piece, x + Indent, y, end);
             if (missing.Count > 0)
@@ -147,7 +147,7 @@ public sealed class PlateView(Stage stage, PieceList pieces, PlateMaker maker, F
         else
         {
             var all = ready.Count + missing.Count;
-            y = this.Row(ready.Count > 0 ? "mark-good" : "mark-none", missing.Count == 0 ? "Every piece is ready" : $"{ready.Count} of {all} pieces are ready",
+            y = stage.Row(ready.Count > 0 ? "mark-good" : "mark-none", missing.Count == 0 ? "Every piece is ready" : $"{ready.Count} of {all} pieces are ready",
                 missing.Count == 0 ? "In your glamour dresser or armoire." : $"Missing: {this.NamesOf(missing)}.", x, y, end);
         }
 
@@ -159,7 +159,7 @@ public sealed class PlateView(Stage stage, PieceList pieces, PlateMaker maker, F
             PlateWindowState.Dresser => ("mark-good", "Your glamour dresser is open", string.Empty),
             _ => ("mark-wait", "One moment...", "The game is still opening the window."),
         };
-        y = this.Row(mark, title, detail, x, y, end);
+        y = stage.Row(mark, title, detail, x, y, end);
         if (this.game == PlateWindowState.Dresser && ready.Count > 0)
         {
             var at = x + Indent;
@@ -169,7 +169,7 @@ public sealed class PlateView(Stage stage, PieceList pieces, PlateMaker maker, F
         }
 
         Line();
-        return this.Row("mark-wait", "Choose one of your 20 plates", "The game asks you before it saves.", x, y, end);
+        return stage.Row("mark-wait", "Choose one of your 20 plates", "The game asks you before it saves.", x, y, end);
 
         void Line()
         {
@@ -267,14 +267,14 @@ public sealed class PlateView(Stage stage, PieceList pieces, PlateMaker maker, F
         var plate = maker.Plate + 1;
         if (maker.Step is PlateStep.Working or PlateStep.Asking)
         {
-            this.Row("mark-wait", $"Working on plate {plate}...", string.Empty, Left, Top, Right);
+            stage.Row("mark-wait", $"Working on plate {plate}...", string.Empty, Left, Top, Right);
             return;
         }
 
         var saved = maker.Step == PlateStep.Saved;
         stage.List("result", Left, Top, Right - Left, 852 - Top, (x, y, end) =>
         {
-            y = this.Row(saved ? "mark-good" : "mark-none", saved ? $"Plate {plate} is saved" : $"Plate {plate} is not saved", saved ? string.Empty : maker.Problem, x, y, end);
+            y = stage.Row(saved ? "mark-good" : "mark-none", saved ? $"Plate {plate} is saved" : $"Plate {plate} is not saved", saved ? string.Empty : maker.Problem, x, y, end);
             return saved && maker.Plan is { } made ? this.DrawRemarks(look, made, x + Indent, y + 18, end) : y;
         });
         var left = Left;
@@ -295,17 +295,6 @@ public sealed class PlateView(Stage stage, PieceList pieces, PlateMaker maker, F
             if (stage.Button("Choose a plate", false, ref left, 881))
                 maker.Reset();
         }
-    }
-
-    /// <summary>A mark with words next to it.</summary>
-    /// <returns>Where the next one starts.</returns>
-    private float Row(string mark, string title, string detail, float x, float y, float end)
-    {
-        stage.Part(mark, x + 2, y + 6);
-        var next = stage.Write(title, Style.Title, Ink.Dark, x + Indent, y + (detail.Length > 0 ? 22 : 31), end);
-        if (detail.Length > 0)
-            next = stage.Write(detail, Style.Detail, Ink.Soft, x + Indent, next - 2, end);
-        return Math.Max(next - 6, y + 52);
     }
 
     private string NameOf(uint item) => pieces.Shown(PieceKind.Gear, item).Name;

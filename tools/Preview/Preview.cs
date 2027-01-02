@@ -21,6 +21,7 @@ using Lumina.Data;
 using Lumina.Data.Files;
 using Lumina.Excel;
 using TailorsErrands;
+using TailorsErrands.Automation;
 using TailorsErrands.Character;
 using TailorsErrands.Looks;
 using TailorsErrands.Owned;
@@ -143,7 +144,7 @@ internal static unsafe class Preview
     public static void Draw(string[] args)
     {
         var scale = args.Length > 1 ? float.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture) : 1;
-        var only = args.Length > 2 ? args[2].TrimStart('-') : string.Empty;
+        string[] starts = args.Length > 2 ? args[2].TrimStart('-').Split(',') : [string.Empty];
         var others = args.Length > 2 && args[2].StartsWith('-');
         int width = (int)MathF.Ceiling(Art.Size.X * scale), height = (int)MathF.Ceiling(Art.Size.Y * scale);
         var draws = args[0] != "none";
@@ -251,14 +252,22 @@ internal static unsafe class Preview
         var shown = string.Empty; // the last window of the game that was asked for
         var guidepost = new Guidepost(stage, book, Fake.Of<IGuide>((method, given) => shown = $"{method.Name} {given[0]}"));
         var ways = new WayView(stage, pieces, book, guidepost, names);
-        var errands = new ErrandView(stage, pieces, book, guidepost, ways, names);
+        var me = new PretendAdventurer();
+        var board = new PretendBoard(me);
+        var traveller = new PretendTraveller(me, board);
+        var helper = new PretendHelper(me);
+        var moment = 0L;
+        var runner = new Runner(() => moment, _ => { }, _ => { });
+        var crew = new Crew(me, traveller, board, helper, market, duty => DutyFacts.Read(game, duty), world => data.GetExcelSheet<Lumina.Excel.Sheets.World>().GetRow(world).Name.ToString(), _ => { }, _ => { });
+        var runs = new RunView(stage, pieces, runner, crew, configuration);
+        var errands = new ErrandView(stage, pieces, book, guidepost, ways, runs, names);
         var createMatcher = typeof(Plugin).GetMethod("CreateMatcher", BindingFlags.NonPublic | BindingFlags.Static)!.CreateDelegate<Func<LookMatcher>>();
         var importer = new LookImporter(new LinkReader(), createMatcher);
         var pretend = new PretendPlates();
         var maker = Plugin.CreatePlateMaker(pretend);
         var plates = new PlateView(stage, pieces, maker, item => item % 2 == 0);
         var createWardrobe = typeof(Plugin).GetMethod("CreateWardrobe", BindingFlags.NonPublic | BindingFlags.Static)!.CreateDelegate<Func<Wardrobe>>();
-        var window = new MainWindow(configuration, importer, stage, pieces, plates, ways, errands, pictures, photos, preview, player, createWardrobe, names);
+        var window = new MainWindow(configuration, importer, stage, pieces, plates, ways, errands, runs, pictures, photos, preview, player, createWardrobe, names);
         window.OnOpen();
         ((Task)typeof(PieceList).GetField("tags", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(pieces)!).Wait();
         while (book.Finder == null && !book.Failed)
@@ -277,6 +286,7 @@ internal static unsafe class Preview
 
         DrawWays();
         DrawErrands();
+        DrawRuns();
         RemovePieces();
         MoveCharacter();
         DrawPlates();
@@ -494,6 +504,116 @@ internal static unsafe class Preview
                 Frame();
                 Frame();
             }
+        }
+
+        // An errand that the plugin runs: what it asks before, and how it goes.
+        void DrawRuns()
+        {
+            const string FirstOne = "run-";
+            if (!IsWanted(FirstOne))
+                return;
+            Vector2 tab = new(740, 338), button = new(1005, 422), back = new(290, 283), start = new(578, 764), cancel = new(675, 764);
+            var nothing = new Belongings();
+            nothing.Sources.AddRange(having.Sources);
+            (has, level, now) = (need => need.Kind is not (NeedKind.Event or NeedKind.Series), 100, nothing);
+            Dress(0);
+
+            var traded = data.GetExcelSheet<Lumina.Excel.Sheets.Item>().Where(WayFinder.IsPiece).Select(item => item.RowId)
+                .Where(item => book.Finder!.Of(item) is [{ Kind: WayKind.MarketBoard }] && !book.Finder.LikeIt(item).Any()).Where((_, i) => i % 9 == 4).Take(8).ToList();
+            var bought = new Look { Title = "Only for gil", Pieces = [.. traded.Select(Gear)] };
+            configuration.Looks.Add(bought);
+            Private("open").SetValue(window, bought);
+            Click(tab);
+            Shot("run-buy-button", -2, button);
+            Click(button);
+            Shot("run-buy-ask", -2);
+            Same("it asks first", true, runs.IsAsking && !runner.IsWorking);
+            traveller.IsThere = board.IsNear = false;
+            Shot("run-buy-obstacle", -2);
+            Click(start);
+            Same("nothing starts while something is in the way", false, runner.IsWorking);
+            traveller.IsThere = true;
+            Click(cancel);
+            Same("the player does not want to", false, runs.IsAsking);
+            Click(button);
+            Click(new Vector2(560, 700)); // up to 25% more
+            Shot("run-buy-chosen", -2, new Vector2(560, 575));
+            Click(start);
+            Same("the errand runs", "Working Shopping on the market board", $"{runner.State} {runner.Job?.Title}");
+            Same("what the player chose the last time", 25, configuration.ExtraCost);
+            Shot("run-buy-begins", -2);
+            var goals = runner.Job!.Goals;
+            (goals[0].Got, goals[0].Note, goals[1].IsNext) = (goals[0].Count, "Bought for 672,480 gil", true);
+            traveller.GoToWorld(65);
+            runner.Update();
+            Shot("run-buy-going", -2);
+            Click(back);
+            Same("no way back while it runs", true, runs.IsOpen(bought));
+            (goals[1].IsNext, goals[1].Note) = (false, "It costs 48,300 gil now. You agreed to 37,425 gil.");
+            Click(new Vector2(630, 881));
+            Same("the player stops it", "Stopped You stopped it.", $"{runner.State} {runner.Problem}");
+            Shot("run-buy-stopped", -2);
+            Click(new Vector2(610, 881));
+            Same("back to the errands", "False Idle", $"{runs.IsOpen(bought)} {runner.State}");
+            configuration.Looks.Remove(bought);
+
+            // Duties, for somebody at level 100 and then for others.
+            var dropped = data.GetExcelSheet<Lumina.Excel.Sheets.Item>().Where(WayFinder.IsPiece).Select(item => item.RowId)
+                .Where(item => book.Finder!.Of(item) is [{ Duty: not 0 and var duty, Kind: WayKind.Duty }, ..] && DutyFacts.Read(game, duty) is { HasNpcs: true }).Where((_, i) => i % 400 == 7).Take(5).ToList();
+            var fought = new Look { Title = "Only for the brave", Pieces = [.. dropped.Select(Gear)] };
+            configuration.Looks.Add(fought);
+            Private("open").SetValue(window, fought);
+            Click(tab);
+            Shot("run-duty-buttons", -2);
+            Click(button);
+            Shot("run-duty-ask", -2);
+            Click(new Vector2(560, 638)); // alone
+            Shot("run-duty-alone", -2);
+            (me.Level, me.Party) = (75, 3);
+            Shot("run-duty-party", -2);
+            me.Level = 0;
+            Shot("run-duty-hammer", -2);
+            (me.Level, me.Party) = (100, 1);
+            helper.Obstacle = "AutoDuty cannot walk without the plugin MappingTheRealm or vnavmesh.";
+            Shot("run-duty-obstacle", -2);
+            helper.Obstacle = string.Empty;
+            Click(start);
+            Same("the farm runs", "Working Alone", $"{runner.State} {configuration.Company}");
+            void Pass(int times)
+            {
+                for (var i = 0; i < times; i++, moment += 100)
+                {
+                    helper.Tick();
+                    runner.Update();
+                }
+            }
+
+            Pass(200);
+            Shot("run-duty-runs", -2);
+            var other = new Look { Title = "Another one", Pieces = fought.Pieces };
+            configuration.Looks.Add(other);
+            Private("open").SetValue(window, other);
+            Click(tab);
+            Shot("run-busy", -2, button);
+            Click(button);
+            Same("one errand at a time", false, runs.IsAsking);
+            configuration.Looks.Remove(other);
+            Private("open").SetValue(window, fought);
+            helper.Loot = _ => [runner.Job!.Goals[0].Item];
+            Pass(200);
+            Same("the farm is done", "Done", runner.State.ToString());
+            Shot("run-duty-done", -2);
+            Click(new Vector2(610, 881));
+            Same("back to the errands again", false, runs.IsOpen(fought));
+            helper.Unknown.UnionWith(Enumerable.Range(0, 3000).Select(i => (uint)i));
+            typeof(RunView).GetField("dutiesUntil", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(runs, 0L);
+            Shot("run-duty-unknown", -2);
+            helper.Unknown.Clear();
+            typeof(RunView).GetField("dutiesUntil", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(runs, 0L);
+            configuration.Looks.Remove(fought);
+
+            LookPiece Gear(uint item) => new() { Kind = PieceKind.Gear, Id = item, Name = names.Of(PieceKind.Gear, item) };
+            (has, level, now) = (Pretend, 90, having);
         }
 
         // The page about a piece, for each kind of way.
@@ -1009,7 +1129,9 @@ internal static unsafe class Preview
         }
 
         // Whether some of the pictures whose names start with this are drawn.
-        bool IsWanted(string start) => start.StartsWith(only, StringComparison.Ordinal) ? !others : others || only.StartsWith(start, StringComparison.Ordinal);
+        bool IsNamed(string name) => starts.Any(start => name.StartsWith(start, StringComparison.Ordinal));
+
+        bool IsWanted(string start) => IsNamed(start) ? !others : others || starts.Any(one => one.StartsWith(start, StringComparison.Ordinal));
 
         static Vector2 Place(int side, int row) => new(side == 0 ? 284 : 512, 364 + (row * 62));
 
@@ -1058,7 +1180,7 @@ internal static unsafe class Preview
         // The mouse is in a place of the design. No look is open for -1, and whatever was opened by clicking stays open for -2.
         void Shot(string name, int look, Vector2? mouse = null)
         {
-            if (name.StartsWith(only, StringComparison.Ordinal) == others)
+            if (IsNamed(name) == others)
                 return;
             if (look > -2)
                 Private("open").SetValue(window, look < 0 ? null : configuration.Looks[look]);

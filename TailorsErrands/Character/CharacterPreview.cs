@@ -32,6 +32,7 @@ public sealed unsafe class CharacterPreview : ICharacterPreview, IDisposable
     private const uint Place = 7;
     private const ushort FirstPlace = 240; // of these characters in the list of client objects
     private const uint Ready = 6;
+    private const long Farewell = 5_000; // how long the character stays after the player left, in milliseconds
 
     private static readonly ConditionFlag[] NotDuring =
     [
@@ -58,7 +59,7 @@ public sealed unsafe class CharacterPreview : ICharacterPreview, IDisposable
     private List<LookPiece> worn = []; // the pieces of it, because the player can change them
     private Wearer wearer;
     private bool unfinished;
-    private long lastWanted;
+    private readonly Attention attention = new();
     private long readySince; // the last time that clothes began to load
     private uint frame;
     private int framesReady;
@@ -103,7 +104,7 @@ public sealed unsafe class CharacterPreview : ICharacterPreview, IDisposable
     {
         this.wanted = look;
         this.unfinished = unfinished;
-        this.lastWanted = Environment.TickCount64;
+        this.attention.Ask(Environment.TickCount64);
         // The first frames may still come from before the camera was moved.
         return this.dressed == look && this.framesReady > 2 ? this.FindTexture() : null;
     }
@@ -133,12 +134,16 @@ public sealed unsafe class CharacterPreview : ICharacterPreview, IDisposable
         try
         {
             this.CollectPicture();
-            var look = Environment.TickCount64 - this.lastWanted < 500 ? this.wanted : null;
+#if DEBUG
+            this.NoticeStandstill();
+#endif
+            this.attention.Pass();
+            var look = this.attention.IsThere(Environment.TickCount64) ? this.wanted : null;
             if (look != this.seen)
                 this.Camera.Restart();
             this.seen = look;
             var isSeen = look != null;
-            if (look == null && this.StillNeedsPicture())
+            if (look == null && this.MayComeBack())
                 look = this.dressed;
             this.Problem = look == null ? null : this.FindProblem();
             if (look == null || this.Problem != null || (this.dressed != null && this.dressed != look))
@@ -174,9 +179,9 @@ public sealed unsafe class CharacterPreview : ICharacterPreview, IDisposable
         }
     }
 
-    // The player left before there was a picture, or while the camera was somewhere else. Then it is taken now that nobody sees the camera go back.
-    private bool StillNeedsPicture() => this.dressed != null && (!this.pictureTaken || this.picture != null) && Environment.TickCount64 - this.lastWanted < 5000
-        && this.isSaved(this.dressed) && this.dressed.Kept().Any();
+    // The character stays for a moment after the player left, so that they see it at once if they come back. If there is no picture yet, it is taken now that nobody sees
+    // the camera go back.
+    private bool MayComeBack() => this.dressed != null && this.attention.WasThere(Environment.TickCount64, Farewell) && this.isSaved(this.dressed) && this.dressed.Kept().Any();
 
     private void PointCamera(float seconds)
     {
@@ -293,6 +298,17 @@ public sealed unsafe class CharacterPreview : ICharacterPreview, IDisposable
 
 #if DEBUG
     private long compareAt;
+    private long lastUpdate;
+    private TimeSpan lastPause;
+
+    /// <summary>Writes to the log when the whole game stood still while there was a character, and how much of that was the garbage collection.</summary>
+    private void NoticeStandstill()
+    {
+        var (now, pause) = (Environment.TickCount64, GC.GetTotalPauseDuration());
+        if (this.dressed != null && this.lastUpdate != 0 && now - this.lastUpdate > 400)
+            this.log.Information("The game stood still for {Time} ms, {Garbage:F0} ms of it for garbage collection", now - this.lastUpdate, (pause - this.lastPause).TotalMilliseconds);
+        (this.lastUpdate, this.lastPause) = (now, pause);
+    }
 
     /// <summary>Writes to the log whether the character wears what it should after a change.</summary>
     private void Compare()

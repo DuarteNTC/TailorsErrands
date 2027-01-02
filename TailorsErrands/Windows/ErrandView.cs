@@ -12,7 +12,7 @@ using TailorsErrands.Ways;
 namespace TailorsErrands.Windows;
 
 /// <summary>What is left to do for a look, the easiest first. Takes the place of the pieces next to the card.</summary>
-public sealed class ErrandView(Stage stage, PieceList pieces, WayBook book, Guidepost guidepost, WayView ways, EnglishNames names)
+public sealed class ErrandView(Stage stage, PieceList pieces, WayBook book, Guidepost guidepost, WayView ways, RunView runs, EnglishNames names)
 {
     private const float Left = 578, Top = 364, Width = 462, Height = 546; // where the pieces are, too
     private const float Side = 40, Indent = 56; // of a symbol, and of the words next to it
@@ -138,16 +138,19 @@ public sealed class ErrandView(Stage stage, PieceList pieces, WayBook book, Guid
     /// <returns>Where the next one starts.</returns>
     private float DrawErrand(Errand errand, string number, float x, float y, float end)
     {
-        float left = x + Indent, right = end, middle = y + 22;
+        float left = x + Indent, middle = y + 22, right = runs.DrawButton(this.plannedFor.Look!, errand, end, middle);
         var way = errand.Way;
         if (way != null && guidepost.ButtonFor(way, errand.Place, errand.Turn switch { Turn.Closed or Turn.Never => Reach.Closed, _ => book.Judge!.ReachOf(way) }) is ({ Length: > 0 } label, var press))
         {
-            right = end - stage.WidthOfSmallButton(label);
+            right -= stage.WidthOfSmallButton(label);
             var at = right;
             if (stage.SmallButton(label, false, ref at, middle))
                 press();
-            right -= 8;
+            right -= 5;
         }
+
+        if (right < end)
+            right -= 3;
 
         if (way == null && errand.Turn == Turn.Never)
             stage.Part("mark-none", x + 6, y + 6);

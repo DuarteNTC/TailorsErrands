@@ -54,6 +54,8 @@ public sealed class GarmentPicker(Stage stage, PieceList pieces)
         {
             lines.Add($"Level {garment.Level}, item level {garment.ItemLevel}");
             lines.Add(wardrobe.NameOf(wardrobe.JobsFor([garment])));
+            if (wardrobe.JobsFor([garment]) != wardrobe.JobsForGlamour([garment]))
+                lines.Add("As a glamour it fits every job and level");
             lines.Add(garment.Channels switch { 0 => "Can not be dyed", 1 => "Takes one dye", _ => "Takes two dyes" });
         }
 
@@ -96,6 +98,8 @@ public sealed class GarmentPicker(Stage stage, PieceList pieces)
             var name = this.job == 0 ? "Any job" : wardrobe.Jobs.First(job => job.Id == this.job).Name;
             if (stage.SmallButton(name, this.job != 0, ref x, Row, "job"))
                 ImGui.OpenPopup(Popup);
+            if (ImGui.IsItemHovered())
+                stage.Tooltip("Shows only the gear of one job.\nAs a glamour, every job can use it, except for weapons and tools.");
             this.DrawJobs(wardrobe, Popup);
         }
 

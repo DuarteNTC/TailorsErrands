@@ -186,12 +186,11 @@ public sealed class AtelierView(Stage stage, PieceList pieces, CharacterBox box,
             return;
         }
 
-        var jobs = atelier.Wardrobe!.JobsFor(worn);
-        var level = worn.Max(garment => garment.Level);
-        var who = jobs == 0 ? "No job can wear all of it" : $"{atelier.Wardrobe.NameOf(jobs)}{(level > 1 ? $", Lv. {level}" : string.Empty)}";
+        var jobs = atelier.Wardrobe!.JobsForGlamour(worn);
+        var who = jobs == 0 ? "No job can hold both weapons" : atelier.Wardrobe.NameOf(jobs);
         stage.Write(stage.Fit(who, Style.Author, room), Style.Author, jobs == 0 ? Ink.Warning : Ink.Soft, CharacterBox.Left + 1, 873);
         if (stage.Points(CharacterBox.Left, 852, room, 28))
-            stage.Tooltip(jobs == 0 ? "Some of these pieces are for different jobs.\nIn the game each job only shows the pieces it can wear." : $"Who can wear all of it:\n{who}");
+            stage.Tooltip($"{who}\nAs a glamour, clothes and accessories fit every job and level.\nOnly weapons and tools belong to a job.");
     }
 
     // What is in the chosen place, and what can be changed about it.

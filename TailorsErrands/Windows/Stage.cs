@@ -112,6 +112,22 @@ public sealed partial class Stage(Art art, ILettering lettering)
         }
     }
 
+    /// <summary>Draws a part in another height. Its top and its bottom keep their shape.</summary>
+    public void Tall(string name, float x, float y, float height, float end)
+    {
+        var part = art.Find(name);
+        var from = Round(this.At(x, y));
+        var size = new Vector2(part.Size.X * this.Fitting, MathF.Round(height * this.Scale));
+        var ends = MathF.Round(MathF.Min(end * this.Scale, size.Y / 2));
+        var share = ends / (part.Size.Y * this.Fitting) * (part.To.Y - part.From.Y);
+        Slice(0, ends, part.From.Y, part.From.Y + share);
+        Slice(ends, size.Y - ends, part.From.Y + share, part.To.Y - share);
+        Slice(size.Y - ends, size.Y, part.To.Y - share, part.To.Y);
+
+        void Slice(float top, float bottom, float topInPart, float bottomInPart)
+            => Canvas.AddImage(art.Texture!.Handle, from + new Vector2(0, top), from + new Vector2(size.X, bottom), new Vector2(part.From.X, topInPart), new Vector2(part.To.X, bottomInPart));
+    }
+
     /// <summary>Draws a part in any size.</summary>
     public void Stretched(string name, float x, float y, float width, float height)
         => this.Put(art.Find(name), Round(this.At(x, y)), new Vector2(width, height) * this.Scale, uint.MaxValue);
@@ -183,6 +199,20 @@ public sealed partial class Stage(Art art, ILettering lettering)
         else
             this.Symbol(sign.Icon, x - 1, top, Side);
         return this.Write(words, Style.Detail, colour, x + 29, baseline, end);
+    }
+
+    /// <summary>Where the words of a <see cref="Row"/> start.</summary>
+    public const float RowIndent = 50;
+
+    /// <summary>A large mark with a title next to it, and perhaps more words below.</summary>
+    /// <returns>Where the next one starts.</returns>
+    public float Row(string mark, string title, string detail, float x, float y, float end)
+    {
+        this.Part(mark, x + 2, y + 6);
+        var next = this.Write(title, Style.Title, Ink.Dark, x + RowIndent, y + (detail.Length > 0 ? 22 : 31), end);
+        if (detail.Length > 0)
+            next = this.Write(detail, Style.Detail, Ink.Soft, x + RowIndent, next - 2, end);
+        return MathF.Max(next - 6, y + 52);
     }
 
     /// <summary>Around what is chosen.</summary>
@@ -364,13 +394,16 @@ public sealed partial class Stage(Art art, ILettering lettering)
     /// <summary>A small one, for tabs and for what belongs to a single piece.</summary>
     /// <param name="id">For one whose label changes or is there twice.</param>
     /// <param name="colour">A patch of colour in front of the words. Empty if it has no opacity.</param>
-    public bool SmallButton(string label, bool important, ref float x, float middle, string? id = null, Vector4? colour = null)
+    /// <param name="works">A button that does not work is pale, but can still explain itself.</param>
+    public bool SmallButton(string label, bool important, ref float x, float middle, string? id = null, Vector4? colour = null, bool works = true)
     {
         const float Height = 36, Patch = 16;
         var words = this.WidthOf(label, Style.Detail) + (colour == null ? 0 : Patch + 7);
         var width = MathF.Round(words + 32);
         var (clicked, hovered, held) = this.Area(id ?? label, x, middle - (Height / 2), width, Height);
-        this.Wide($"{(important ? "purple" : "cream")}{(hovered && !held ? "-lit" : string.Empty)}-small", x, middle - 19, width, 19);
+        if (hovered && !works)
+            ImGui.SetMouseCursor(ImGuiMouseCursor.Arrow);
+        this.Wide($"{(important && works ? "purple" : "cream")}{(hovered && !held && works ? "-lit" : string.Empty)}-small", x, middle - 19, width, 19, works ? uint.MaxValue : 0x90FFFFFF);
         var at = x + ((width - words) / 2);
         if (colour is { } patch)
         {
@@ -378,9 +411,9 @@ public sealed partial class Stage(Art art, ILettering lettering)
             at += Patch + 7;
         }
 
-        this.Write(label, Style.Detail, important ? Ink.Thread : Ink.Dark, at, middle + 6);
+        this.Write(label, Style.Detail, !works ? Ink.Soft with { W = 0.75f } : important ? Ink.Thread : Ink.Dark, at, middle + 6);
         x += width + 5;
-        return clicked;
+        return clicked && works;
     }
 
     public float WidthOfSmallButton(string label) => MathF.Round(this.WidthOf(label, Style.Detail) + 32);

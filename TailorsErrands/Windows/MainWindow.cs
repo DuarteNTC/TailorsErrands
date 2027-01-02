@@ -29,6 +29,7 @@ public sealed class MainWindow : Window
     private readonly Stage stage;
     private readonly PieceList pieces;
     private readonly PlateView plates;
+    private readonly RunView runs;
     private readonly LookPictures pictures;
     private readonly Catalog catalog;
     private readonly LookView lookView;
@@ -55,8 +56,8 @@ public sealed class MainWindow : Window
     private long opened;
     private bool seen;
 
-    public MainWindow(Configuration configuration, LookImporter importer, Stage stage, PieceList pieces, PlateView plates, WayView ways, ErrandView errands, LookPictures pictures, CardPhotos photos,
-        ICharacterPreview preview, IPlayer player, Func<Wardrobe> createWardrobe, EnglishNames names)
+    public MainWindow(Configuration configuration, LookImporter importer, Stage stage, PieceList pieces, PlateView plates, WayView ways, ErrandView errands, RunView runs, LookPictures pictures,
+        CardPhotos photos, ICharacterPreview preview, IPlayer player, Func<Wardrobe> createWardrobe, EnglishNames names)
         : base("Tailor's Errands###TailorsErrandsMain", Bare)
     {
         this.configuration = configuration;
@@ -64,11 +65,12 @@ public sealed class MainWindow : Window
         this.stage = stage;
         this.pieces = pieces;
         this.plates = plates;
+        this.runs = runs;
         this.pictures = pictures;
         this.catalog = new Catalog(stage, pieces, pictures, photos);
         this.export = new ExportView(stage, names.OfDye);
         var box = new CharacterBox(stage, pieces, preview);
-        this.lookView = new LookView(stage, pieces, box, plates, this.export, ways, errands);
+        this.lookView = new LookView(stage, pieces, box, plates, this.export, ways, errands, runs);
         this.atelier = new Atelier(names.Of);
         this.atelier.Changed += this.OnAtelierChanged;
         this.atelierView = new AtelierView(stage, pieces, box, this.atelier, new GarmentPicker(stage, pieces), new DyePicker(stage), createWardrobe, player.Worn, configuration.Save);
@@ -147,10 +149,12 @@ public sealed class MainWindow : Window
         this.DrawImport();
         this.DrawSync();
         var note = this.importer.Busy || this.importer.Message.Length > 0 || this.importer.WaitsForPage != null || (this.configuration.Looks.Count == 0 && !this.showSync && !this.inAtelier);
-        using (ImRaii.Disabled(note))
+        using (ImRaii.Disabled(note || this.runs.IsAsking))
             this.DrawPage(sync, atelier);
         if (note)
             this.DrawNote(atelier && !sync ? 540 : 356);
+        else if (this.runs.IsAsking)
+            this.runs.DrawQuestion();
         this.DrawCorner();
         this.MoveWindow();
     }

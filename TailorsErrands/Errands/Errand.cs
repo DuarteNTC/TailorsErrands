@@ -59,6 +59,9 @@ public sealed record Gain(uint Item, uint Count, IReadOnlyList<LookPiece> For)
     /// <summary>Where the character has it already, or on which world to buy it if that is not the same for all. Empty for the rest.</summary>
     public string Where { get; init; } = string.Empty;
 
+    /// <summary>For something on the market board: the world with the best offer. A row in the World sheet, 0 if no price is known.</summary>
+    public uint World { get; init; }
+
     /// <summary>For a coffer: how often the piece is in it, in percent.</summary>
     public float Chance { get; init; } = 100;
 }

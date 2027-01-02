@@ -30,6 +30,7 @@ internal sealed unsafe class Overlaps
     public List<string> Find(ImDrawDataPtr data, ImTextureID art, IReadOnlyList<(Vector2 From, Vector2 To)> parts, (Vector2 From, Vector2 To) cover)
     {
         List<Thing> texts = [], things = [];
+        var found = new List<string>();
         for (var l = 0; l < data.CmdListsCount; l++)
         {
             var list = new ImDrawListPtr(data.CmdLists[l]);
@@ -59,23 +60,33 @@ internal sealed unsafe class Overlaps
                     else if (!isText && parts.Any(IsHere))
                         Add(things, new Thing(string.Empty, from, to), 0.1f); // wide ones are made of three
                     else if (!isText && IsHere(cover))
+                    {
+                        // What comes from here on lies on the slip of paper, and has nothing to do with the page below.
                         texts.RemoveAll(text => Touch(text, new Thing(string.Empty, from, to)));
+                        Compare();
+                    }
 
                     bool IsHere((Vector2 From, Vector2 To) part) => middle.X > part.From.X && middle.X < part.To.X && middle.Y > part.From.Y && middle.Y < part.To.Y;
                 }
             }
         }
 
-        var found = new List<string>();
-        foreach (var (i, text) in texts.Index())
-        {
-            found.AddRange(texts.Skip(i + 1).Where(other => Touch(text, other)).Select(other => $"\"{text.Words}\" runs into \"{other.Words}\""));
-            // Square buttons lie on top of the texts on purpose.
-            if (things.Any(thing => Touch(text, thing) && MathF.Abs(thing.To.X - thing.From.X - thing.To.Y + thing.From.Y) > 2 && !Contains(thing, text)))
-                found.Add($"\"{text.Words}\" runs over the edge of a button");
-        }
-
+        Compare();
         return found;
+
+        void Compare()
+        {
+            foreach (var (i, text) in texts.Index())
+            {
+                found.AddRange(texts.Skip(i + 1).Where(other => Touch(text, other)).Select(other => $"\"{text.Words}\" runs into \"{other.Words}\""));
+                // Square buttons lie on top of the texts on purpose.
+                if (things.Any(thing => Touch(text, thing) && MathF.Abs(thing.To.X - thing.From.X - thing.To.Y + thing.From.Y) > 2 && !Contains(thing, text)))
+                    found.Add($"\"{text.Words}\" runs over the edge of a button");
+            }
+
+            texts.Clear();
+            things.Clear();
+        }
 
         static bool Touch(Thing a, Thing b) => MathF.Min(a.To.X, b.To.X) - MathF.Max(a.From.X, b.From.X) > 1 && MathF.Min(a.To.Y, b.To.Y) - MathF.Max(a.From.Y, b.From.Y) > 1;
 

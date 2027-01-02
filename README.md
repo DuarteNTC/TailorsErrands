@@ -29,6 +29,16 @@ A [Dalamud](https://github.com/goatcorp/Dalamud) plugin for FINAL FANTASY XIV. Y
   - What has to be traded in comes before the trade, gil and currencies are only spent once, and a trip only for dyes comes last.
   - What there is to buy on the market board is one errand, sorted by world, with the sum. A piece that costs little there comes before one that takes many duties.
   - The plan changes by itself with what you get. How long something takes is a rough guess.
+- Runs errands for you, with a button next to them in the plan. It first asks what only you can decide. Then a page shows how it goes, with a **Stop** button, and `/errands stop`
+  ends it, too. If something is in the way, such as full bags, it stops by itself and says why.
+  - **Buy** goes to a market board and buys what the plan says, on another world if the best offer is there, and comes back. You choose how much that may cost: what the plan
+    says, or up to 10% or 25% more. It only pays if the game asks for exactly the price from the list.
+    If the game warns that you cannot equip a piece right now, it buys it anyway, because a glamour fits every job. In a city with a market board it does not teleport.
+  - **Run it** has a duty done again and again until you have everything from it. You choose how to play: with the game's own characters (Duty Support), alone without
+    level sync, or with your own party. It never looks for strangers. Where the game wants to know who gets something, it rolls only for what you want.
+    To take over in the middle, stop AutoDuty or leave the duty: that ends the errand, too.
+  - Your character walks and travels with the plugin [MappingTheRealm](https://github.com/PunishXIV/MappingTheRealm), and [AutoDuty](https://github.com/erdelf/AutoDuty) plays the duties.
+    Without the first one, you can open a market board yourself, and it buys there. In AutoDuty this has a profile of its own, `TailorsErrands`, so your settings stay as they are.
 - Says when you have another piece that looks the same, and lists all that do. **Use it** puts that one into the look instead.
 - **Sync** reads everything again and lists every storage: which ones are up to date, when the others were last read, and what to open. It opens and closes
   the saddlebag by itself. The rest gets its mark when you open it.
@@ -38,7 +48,7 @@ A [Dalamud](https://github.com/goatcorp/Dalamud) plugin for FINAL FANTASY XIV. Y
   Drag to turn the character, drag with the right button to move it, and use the wheel to zoom in on what the mouse points at. A right click shows it as a
   whole again.
 - The **atelier**, behind the scissors on the left, makes looks of your own from every piece in the game, whether you have it or not. Choose a place around
-  your character, then a piece and its dyes. You can search by name, and filter by job, by what takes a dye and by what you own. Pieces your character can
+  your character, then a piece and its dyes. Clothes and accessories fit every job as a glamour, only weapons and tools belong to one. You can search by name, and filter by job, by what takes a dye and by what you own. Pieces your character can
   not wear because of its race or sex are left out. Your work is saved in the catalog by itself. **Edit** on an imported look changes a copy of it.
 - **Export** gives a look of your own to others. **Copy as text** makes a text for a friend, who copies it and presses **Paste**. For Eorzea Collection, which
   has no way for a program to hand something in, it lists the names of all pieces and dyes in the order of the site. Click a line to copy it.
@@ -49,16 +59,18 @@ A [Dalamud](https://github.com/goatcorp/Dalamud) plugin for FINAL FANTASY XIV. Y
   glamour dresser and the armoire and dyes from your inventory. The game asks before it saves the plate, and only you answer that. Hold Ctrl on the button to
   leave off the pieces you do not have.
 
-Apart from glamour plates and the saddlebag, the plugin only reads, and opens windows of the game when you press their button.
+The plugin only does something in the game when you press the button for it: fill a glamour plate, run an errand, open the saddlebag for a moment or another window of the game.
+Everything else only reads. To let a program play for you is against the terms of FINAL FANTASY XIV, so you run errands this way at your own risk.
 
 ## Planned
 
-- Errands the plugin runs for you, to get what a look still needs.
+- More kinds of errands that the plugin runs for you, such as quests.
 
 ## Use
 
 - `/errands` opens the window
 - `/errands <link>` imports a look
+- `/errands stop` ends the errand that the plugin is running for you
 - Drag the window by its title or its frame, and pull at the lower right corner to change its size. A right click on the frame opens a menu with more sizes,
   a lock for the window and the switch for the market board prices.
 
@@ -74,10 +86,12 @@ items and of your world, and nothing about you or your character. To switch that
 `Data/sources.json`, the list of what the game's own data does not tell about getting things. It needs the lists of LuminaSupplemental, see the top of the file.
 
 `dotnet build TailorsErrands.slnx` builds the plugin and needs the .NET 10 SDK. `dotnet run -c Release` in `tools/Checks` tests the reading and
-matching, the ways to get every piece and the errands for whole looks with the files of the installed game, without starting it, and the steps for a glamour
-plate with a stand-in for the game's windows. The prices in it are made up, so it asks nobody.
-`dotnet run -c Release -- <output folder> [size]` in `tools/Preview` draws the window to PNG files, with the looks saved in the plugin's settings and made-up belongings,
-tries the clicks that remove pieces from a look, those on its errands, those on the page about a piece and those that make a look in the atelier, and what the mouse does with the character, and reports texts that run into each other. Try a small size too, such as `0.45`. With `none` as the folder it only reports.
+matching, the ways to get every piece and the errands for whole looks with the files of the installed game, without starting it. For the steps to a glamour
+plate and for the errands that the plugin runs, it has stand-ins for the game's windows and the other plugins. The prices in it are made up, so it asks nobody and buys nothing.
+`dotnet run -c Release -- <output folder> [size] [names]` in `tools/Preview` draws the window to PNG files, with the looks saved in the plugin's settings and made-up belongings.
+It tries the clicks that remove pieces from a look, those on its errands and on one that the plugin runs, those on the page about a piece and those that make a look in the atelier,
+and what the mouse does with the character. It also reports texts that run into each other. Try a small size too, such as `0.45`. With `none` as the folder it only reports, and with
+the beginning of some names, such as `run-,errands-`, it only draws those.
 
 ## Credits
 
@@ -88,5 +102,6 @@ tries the clicks that remove pieces from a look, those on its errands, those on 
 - [Fira Sans Condensed](https://github.com/mozilla/Fira) (OFL-1.1): the letters in the window.
 - [FFXIVClientStructs](https://github.com/aers/FFXIVClientStructs): the layout of the game's memory, including the record of its item search.
 - [Universalis](https://universalis.app): the prices on the market board, by the players who share them.
+- [MappingTheRealm](https://github.com/PunishXIV/MappingTheRealm) and [AutoDuty](https://github.com/erdelf/AutoDuty): bring your character to where an errand is, and through its duties.
 - [LuminaSupplemental](https://github.com/Critical-Impact/LuminaSupplemental) (GPL-3.0): what drops where, what the online store sells, names of events and some
   people the game places by script, in `sources.json`. Everything else about getting a piece is read from the game.

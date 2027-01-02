@@ -155,6 +155,8 @@ internal sealed class ErrandChecks(GameData game, ItemTags tags, WayFinder finde
         check("before the prices are there", Plan(alone), "Now Look on the market board [0, 1, 2, 3]");
         Sells((alone[0], 4_000, Near), (alone[1], 5_000, Here), (alone[2], 6_000, Far), (alone[3], 7_000, Here));
         check("world by world", Plan(alone), "Now Buy on the market board [1 On Gilgamesh, where you are, seen 2 hours ago, 3 On Gilgamesh, where you are, seen 2 hours ago, 0 On Midgardsormr, seen 2 hours ago, 2 On Halicarnassus, in another data center, seen 2 hours ago] 22,000 gil");
+        string Worlds(params uint[] pieces) => string.Join(" ", this.Plan([.. pieces.Select(piece => new LookPiece { Kind = PieceKind.Gear, Id = piece })]).SelectMany(errand => errand.Gains).Select(gain => gain.World));
+        check("and where that is", Worlds(alone), "63 63 65 406");
         Sells((alone[0], 4_000, Here), (alone[1], 5_000, Here));
         check("all on the same world", Plan(alone[..2]), "Now Buy on the market board [0, 1] On Gilgamesh, where you are, seen 2 hours ago 9,000 gil");
         check("nobody sells the other two", Plan(alone), "Now Buy on the market board [0, 1] On Gilgamesh, where you are, seen 2 hours ago 9,000 gil | Later Look on the market board [2, 3] Nobody in your region sells one right now");
@@ -163,6 +165,7 @@ internal sealed class ErrandChecks(GameData game, ItemTags tags, WayFinder finde
         check("more than anybody has", Plan(alone[2..]), "Later Buy on the market board [2, 3] On Gilgamesh, where you are, seen 2 hours ago 1,999,999,998 gil of 1000000");
         this.market.Knows = item => item == alone[0] ? Only(4_000, Here) : null;
         check("one price is not known", Plan(alone[..2]), "Now Buy on the market board [0 On Gilgamesh, where you are, seen 2 hours ago, 1] 4,000 gil");
+        check("nowhere to go for that one", Worlds(alone[..2]), "63 0");
 
         alone = [pair.Item, pair.Like];
         Sells((pair.Item, 60_000, Here), (pair.Like, 5_000, Here));

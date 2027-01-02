@@ -10,6 +10,16 @@ using Dalamud.Bindings.ImGui;
 /// <summary>Draws what ImGui made to a PNG file. The same as in Island Steward.</summary>
 internal static unsafe class Renderer
 {
+    private static readonly ParallelOptions FewThreads = new() { MaxDegreeOfParallelism = 2 }; // several of these programs can run at once
+
+    private static readonly uint[] CrcOf = [.. Enumerable.Range(0, 256).Select(number =>
+    {
+        var crc = (uint)number;
+        for (var k = 0; k < 8; k++)
+            crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320 : crc >> 1;
+        return crc;
+    })];
+
     public static (nint Pixels, int Width, int Height) Atlas(ImFontAtlasPtr fonts, int index)
     {
         byte* pixels;
@@ -40,7 +50,10 @@ internal static unsafe class Renderer
             }
         }
 
-        return image.Select(v => (byte)Math.Clamp((v * 255) + .5f, 0, 255)).ToArray();
+        var result = new byte[image.Length];
+        for (var i = 0; i < result.Length; i++)
+            result[i] = (byte)Math.Clamp((image[i] * 255) + .5f, 0, 255);
+        return result;
 
         void Triangle(ImDrawVert a, ImDrawVert b, ImDrawVert c, Vector4 clip, byte* texture, int tw, int th)
         {
@@ -51,8 +64,12 @@ internal static unsafe class Renderer
             var x1 = (int)Math.Min(Math.Min(width, clip.Z), MathF.Ceiling(Math.Max(a.Pos.X, Math.Max(b.Pos.X, c.Pos.X))));
             var y0 = (int)Math.Max(Math.Max(0, clip.Y), MathF.Floor(Math.Min(a.Pos.Y, Math.Min(b.Pos.Y, c.Pos.Y))));
             var y1 = (int)Math.Min(Math.Min(height, clip.W), MathF.Ceiling(Math.Max(a.Pos.Y, Math.Max(b.Pos.Y, c.Pos.Y))));
+            var isPlain = a.Col == b.Col && b.Col == c.Col;
+            var plain = Rgba(a.Col);
+            if (isPlain && plain.W == 0)
+                return;
             if ((x1 - x0) * (y1 - y0) > 5000)
-                Parallel.For(y0, y1, Row);
+                Parallel.For(y0, y1, FewThreads, Row);
             else
                 for (var y = y0; y < y1; y++)
                     Row(y);
@@ -66,8 +83,10 @@ internal static unsafe class Renderer
                     if (!Inside(wa, b.Pos, c.Pos) || !Inside(wb, c.Pos, a.Pos) || !Inside(wc, a.Pos, b.Pos))
                         continue;
                     var uv = (a.Uv * wa) + (b.Uv * wb) + (c.Uv * wc);
-                    var color = ((Rgba(a.Col) * wa) + (Rgba(b.Col) * wb) + (Rgba(c.Col) * wc)) * Sample(uv, texture, tw, th);
+                    var color = (isPlain ? plain : (Rgba(a.Col) * wa) + (Rgba(b.Col) * wb) + (Rgba(c.Col) * wc)) * Sample(uv, texture, tw, th);
                     var alpha = color.W;
+                    if (alpha == 0)
+                        continue;
                     var o = ((y * width) + x) * 3;
                     image[o] += (color.X - image[o]) * alpha;
                     image[o + 1] += (color.Y - image[o + 1]) * alpha;
@@ -129,12 +148,7 @@ internal static unsafe class Renderer
             output.Write(all);
             var crc = uint.MaxValue;
             foreach (var b in all)
-            {
-                crc ^= b;
-                for (var k = 0; k < 8; k++)
-                    crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320 : crc >> 1;
-            }
-
+                crc = (crc >> 8) ^ CrcOf[(crc ^ b) & 255];
             System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(number, ~crc);
             output.Write(number);
         }

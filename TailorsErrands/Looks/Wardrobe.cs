@@ -142,6 +142,9 @@ public sealed class Wardrobe
     public ulong JobsFor(IEnumerable<Garment> garments)
         => garments.Where(garment => garment.Kind == PieceKind.Gear).Aggregate(this.everyJob, (set, garment) => set & this.jobsOf.GetValueOrDefault(garment.Jobs));
 
+    /// <summary>The jobs that can show all of it as a glamour. Since patch 7.4 only weapons and tools belong to a job.</summary>
+    public ulong JobsForGlamour(IEnumerable<Garment> garments) => this.JobsFor(garments.Where(garment => garment.Slot is Slot.MainHand or Slot.OffHand));
+
     /// <summary>A few jobs one after the other, or many the way the game writes them on gear.</summary>
     public string NameOf(ulong jobs) => jobs == this.everyJob ? "Every job"
         : BitOperations.PopCount(jobs) >= 8 && this.namesOfJobs.TryGetValue(jobs, out var name) ? name

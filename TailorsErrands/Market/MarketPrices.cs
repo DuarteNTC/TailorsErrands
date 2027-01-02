@@ -20,7 +20,7 @@ public sealed class MarketPrices(Func<uint, IReadOnlyList<uint>, Task<string?>> 
     /// <summary>How many items fit in one question.</summary>
     public const int Most = 100;
 
-    private const long Fresh = 30 * 60_000, Pause = 1_000, FirstWait = 60_000, LongestWait = 16 * FirstWait;
+    private const long Fresh = 30 * 60_000, Soon = 60_000, Pause = 1_000, FirstWait = 60_000, LongestWait = 16 * FirstWait;
     private static readonly JsonSerializerOptions Form = new(JsonSerializerDefaults.Web);
 
     private readonly Dictionary<(uint World, uint Item), (Quote? Quote, long Until)> known = [];
@@ -44,6 +44,29 @@ public sealed class MarketPrices(Func<uint, IReadOnlyList<uint>, Task<string?>> 
         if ((!isKnown || clock() >= found.Until) && clock() >= this.silentUntil && !(this.asking is { } question && question.World == here && question.Items.Contains(item)))
             this.wanted.Add(item); // what is known already is still good until the answer is there
         return found.Quote;
+    }
+
+    public void Learn(uint item, uint price)
+    {
+        var here = this.Here();
+        if (here == 0)
+            return;
+        var seen = price == 0 ? null : new Listing(price, here, DateTime.UtcNow);
+        if (!this.known.ContainsKey((here, item)))
+            this.known[(here, item)] = (new Quote(seen, seen, seen), clock() + Fresh);
+        foreach (var place in this.known.Keys.Where(place => place.Item == item).ToList())
+        {
+            var (quote, until) = this.known[place];
+
+            // If the cheapest one far and wide is gone, it takes another look to find out which one is next. By then Universalis should know about this, too.
+            var isOver = new[] { quote?.Near, quote?.Far }.Any(listing => listing?.World == here && !(seen?.Price <= listing.Price));
+            this.known[place] = (new Quote(Newer(quote?.Here), Newer(quote?.Near), Newer(quote?.Far)), isOver ? Math.Min(until, clock() + Soon) : until);
+
+            // For somebody on another world it is not known how far away this one is.
+            Listing? Newer(Listing? listing) => listing?.World == here || (place.World == here && seen != null && !(listing?.Price <= seen.Price)) ? seen : listing;
+        }
+
+        this.Version++;
     }
 
     /// <summary>Sends the next question and takes in the answer to the last one. Call it all the time.</summary>
