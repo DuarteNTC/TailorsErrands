@@ -244,7 +244,8 @@ internal static unsafe class Preview
             "get_Level" => level,
             _ => null,
         });
-        var book = new WayBook(createFinder, player);
+        var market = new PretendMarket { Knows = Priced };
+        var book = new WayBook(createFinder, player, market);
         var pieces = new PieceList(stage, create, book);
         var names = new EnglishNames(data);
         var shown = string.Empty; // the last window of the game that was asked for
@@ -336,6 +337,16 @@ internal static unsafe class Preview
             _ => true,
         };
 
+        // Many things are cheaper on another world, some are only sold there, and some nowhere.
+        static Quote? Priced(uint item)
+        {
+            var dice = item * 7919 % 97;
+            uint price = 900 + (dice * dice * 60), near = 57 + (dice % 8 is 1 or 4 or 5 ? 0 : dice % 3 * 8);
+            var seen = DateTime.UtcNow.AddMinutes(-Math.Pow(dice, 2.2));
+            Listing here = new(price * (1 + (dice % 4)), 63, seen), away = new(price, near, seen), far = new(price / 3, 406, seen);
+            return dice % 10 == 9 ? new Quote(null, null, dice % 4 == 1 ? null : far) : new Quote(dice % 7 == 3 ? null : here, away, away);
+        }
+
         // Some of every currency, and what is in the bags.
         uint CountOf(uint item)
             => item == Price.Gil ? gil : data.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(item) is { ItemUICategory.RowId: 100, StackSize: var most } && gil > 0 ? Math.Min(most / 4, 100_000) : now?.CountOf(item) ?? 0;
@@ -424,6 +435,38 @@ internal static unsafe class Preview
             almost.Pieces.ForEach(piece => now.Add(piece.Id, new Place(Storage.GlamourDresser)));
             now.AddUnlocked(PieceKind.Facewear, glasses.Id);
             Shot("errands-none", -2);
+
+            // Pieces that are only on the market board, with their prices and without.
+            now = new Belongings();
+            now.Sources.AddRange(having.Sources);
+            var prices = market.Knows;
+            var traded = data.GetExcelSheet<Lumina.Excel.Sheets.Item>().Where(WayFinder.IsPiece).Select(item => item.RowId)
+                .Where(item => book.Finder!.Of(item) is [{ Kind: WayKind.MarketBoard }] && !book.Finder.LikeIt(item).Any()).Where((_, i) => i % 9 == 4).Take(8).ToList();
+            var bought = new Look { Title = "Only for gil", Pieces = [.. traded.Select(Gear)] };
+            configuration.Looks.Add(bought);
+            Open(bought);
+            Shot("errands-market", -2);
+            Scroll(-100);
+            Shot("errands-market-end", -2);
+            Scroll(100);
+            Private("open").SetValue(window, bought);
+            Click(new Vector2(630, 338));
+            Shot("errands-market-list", -2);
+            foreach (var (state, name) in new[] { (MarketState.Asking, "asking"), (MarketState.Silent, "silent"), (MarketState.Ready, "unknown"), (MarketState.Off, "off") })
+            {
+                (market.Knows, market.State) = (item => state == MarketState.Ready && item == traded[0] ? prices(item) : null, state);
+                market.Version++;
+                Click(tab);
+                Shot($"errands-market-{name}", -2);
+                ways.Open(bought, bought.Pieces[1]);
+                Shot($"errands-market-{name}-one", -2);
+                Click(back);
+            }
+
+            (market.Knows, market.State) = (prices, MarketState.Ready);
+            market.Version++;
+            configuration.Looks.Remove(bought);
+            Private("open").SetValue(window, almost);
 
             // Before everything is read, and when that is not possible.
             var reading = typeof(WayBook).GetField("finder", BindingFlags.NonPublic | BindingFlags.Instance)!;

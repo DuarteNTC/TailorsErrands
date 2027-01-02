@@ -19,6 +19,21 @@ public sealed class Guidepost(Stage stage, WayBook book, IGuide guide)
         _ => (string.Empty, () => { }),
     };
 
+    /// <summary>Where the prices on the market board are from, or why there is none.</summary>
+    /// <param name="isKnown">Whether there is one.</param>
+    /// <param name="many">It is about more than one thing.</param>
+    public string AboutPrices(bool isKnown, bool many)
+    {
+        var price = many ? "prices" : "price";
+        return isKnown ? $"{Words.First(price)} with tax, from Universalis" : book.Prices switch
+        {
+            MarketState.Asking => $"Asking Universalis for the {price}...",
+            MarketState.Silent => $"No {price}, Universalis does not answer",
+            MarketState.Ready => many ? "Universalis does not know every price" : "Universalis does not know the price",
+            _ => many ? "The prices are not known before you look" : "The price is not known before you look",
+        };
+    }
+
     /// <summary>Writes whether something is done or reached, and what is left to do for it.</summary>
     /// <returns>The next line.</returns>
     public float DrawNeed(Need need, float left, float baseline, float end)

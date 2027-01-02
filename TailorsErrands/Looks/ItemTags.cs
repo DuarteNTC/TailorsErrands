@@ -72,15 +72,17 @@ public sealed class ItemTags
         var treasureTrove = englishItems.Where(item => item.Name.ToString().StartsWith("Irregular Tomestone", StringComparison.Ordinal)).Select(item => item.RowId).ToHashSet();
         foreach (var shop in specialShops)
         {
+            var festival = shop.RequiredFestival.RowId;
             foreach (var trade in shop.Item)
             {
-                var costs = trade.ItemCosts.Select(cost => cost.ItemCost.RowId).ToList();
-                foreach (var item in trade.ReceiveItems.Select(received => received.Item.RowId))
+                if (festival != 0 && trade.ItemCosts.Any(cost => cost.ItemCost.RowId == Mgp || treasureTrove.Contains(cost.ItemCost.RowId)))
+                    continue;
+                foreach (var received in trade.ReceiveItems)
                 {
-                    if (shop.RequiredFestival.RowId == 0)
-                        alwaysSold.Add(item);
-                    else if (!costs.Contains(Mgp) && !costs.Any(treasureTrove.Contains))
-                        eventShops.Add((item, festivals.GetValueOrDefault(shop.RequiredFestival.RowId, (string.Empty, false))));
+                    if (festival == 0)
+                        alwaysSold.Add(received.Item.RowId);
+                    else
+                        eventShops.Add((received.Item.RowId, festivals.GetValueOrDefault(festival, (string.Empty, false))));
                 }
             }
         }

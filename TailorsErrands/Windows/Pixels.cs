@@ -1,10 +1,10 @@
 using System;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Numerics;
-using System.Text;
 using System.Threading.Tasks;
 
 namespace TailorsErrands.Windows;
@@ -20,22 +20,25 @@ public sealed record Pixels(byte[] Data, int Width, int Height)
     /// <summary>Reads the PNG files the plugin has: 8 bits for each colour, with alpha, not interlaced.</summary>
     public static Pixels ReadPng(Stream stream)
     {
-        using var memory = new MemoryStream();
-        stream.CopyTo(memory);
-        var file = memory.ToArray();
+        var file = new byte[stream.Length];
+        stream.ReadExactly(file);
         var picture = new Pixels(Number(16), Number(20));
         if (file[24] != 8 || file[25] != 6 || file[28] != 0)
             throw new NotSupportedException("Not a PNG file with 8 bits, alpha and no interlacing");
 
-        using var packed = new MemoryStream();
-        for (var at = 8; at < file.Length; at += Number(at) + 12)
+        // The parts with the pixels are moved together at the start of the file, so nothing this large is needed twice.
+        var length = 0;
+        for (int at = 8, next; at < file.Length; at = next)
         {
-            if (Encoding.ASCII.GetString(file, at + 4, 4) == "IDAT")
-                packed.Write(file, at + 8, Number(at));
+            next = at + Number(at) + 12;
+            if (!file.AsSpan(at + 4, 4).SequenceEqual("IDAT"u8))
+                continue;
+            var part = file.AsSpan((at + 8)..(next - 4));
+            part.CopyTo(file.AsSpan(length));
+            length += part.Length;
         }
 
-        packed.Position = 0;
-        using var unpacked = new ZLibStream(packed, CompressionMode.Decompress);
+        using var unpacked = new ZLibStream(new MemoryStream(file, 0, length), CompressionMode.Decompress);
         var stride = picture.Width * 4;
         var above = new byte[stride + 4]; // starts with an empty pixel, like every line
         var line = new byte[stride + 4];
@@ -81,7 +84,7 @@ public sealed record Pixels(byte[] Data, int Width, int Height)
     {
         var columns = Steps(width, place.X, scale, out var x);
         var rows = Steps(height, place.Y, scale, out var y);
-        var narrow = new Vector4[columns.Count * height];
+        var narrow = ArrayPool<Vector4>.Shared.Rent(columns.Count * height); // the largest thing in here, and there is one for each part
         Parallel.For(0, height, row =>
         {
             for (var column = 0; column < columns.Count; column++)
@@ -120,6 +123,7 @@ public sealed record Pixels(byte[] Data, int Width, int Height)
                 result.Data[at + 3] = Byte(sum.W);
             }
         });
+        ArrayPool<Vector4>.Shared.Return(narrow);
         return (result, x, y);
 
         static byte Byte(float value) => (byte)Math.Clamp(value + 0.5f, 0, 255);

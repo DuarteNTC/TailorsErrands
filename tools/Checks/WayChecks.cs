@@ -6,6 +6,8 @@ using System.Linq;
 using System.Threading.Tasks;
 using Lumina;
 using Lumina.Data;
+using Lumina.Data.Files;
+using Lumina.Data.Parsing.Layer;
 using Lumina.Excel.Sheets;
 using TailorsErrands.Looks;
 using TailorsErrands.Ways;
@@ -25,6 +27,7 @@ internal static class WayChecks
         var clock = Stopwatch.StartNew();
         var finder = new WayFinder(game);
         Console.WriteLine($"     ways ready in {clock.ElapsedMilliseconds} ms");
+        Shortcuts(game, check);
         Sorting(game, finder, check);
         Pieces(game, finder, check);
         Everything(game, finder, tags, check);
@@ -35,6 +38,31 @@ internal static class WayChecks
         return finder;
 
         static IEnumerable<WayKind> Kinds(WayFinder finder, uint piece) => finder.Of(piece).Select(way => way.Kind).Order();
+    }
+
+    // Two things are read in a way of their own, because Lumina's takes so long that the game stutters. Both have to find the same.
+    private static void Shortcuts(GameData game, Action<string, object?, object?> check)
+    {
+        var people = game.GetExcelSheet<ENpcBase>()!;
+        check("what people have to offer", string.Join(", ", people.Where(person => Enumerable.Range(0, People.Offers).Any(i => People.OfferOf(person, i) != person.ENpcData[i].RowId)).Select(person => person.RowId).Take(8)), "");
+        check("the most a person can offer", People.Offers, people.First().ENpcData.Count);
+
+        // Two towns, a housing area, the Gold Saucer, a place in the open world and one of the newest zones.
+        string[] zones = ["ffxiv/sea_s1/twn/s1t2", "ffxiv/wil_w1/twn/w1t2", "ffxiv/est_e1/hou/e1h1", "ffxiv/wil_w1/evt/w1ea", "ffxiv/fst_f1/fld/f1f1", "ex5/01_xkt_x6/twn/x6t1"];
+        var (all, wrong) = (0, new List<string>());
+        foreach (var path in zones.SelectMany(zone => (string[])[$"bg/{zone}/level/planevent.lgb", $"bg/{zone}/level/planlive.lgb", $"bg/{zone}/level/planner.lgb"]).Where(game.FileExists))
+        {
+            var theirs = game.GetFile<LgbFile>(path)!.Layers.SelectMany(layer => layer.InstanceObjects.Where(thing => thing.AssetType == LayerEntryType.EventNPC)
+                .Select(thing => (((LayerCommon.ENPCInstanceObject)thing.Object).ParentData.ParentData.BaseId, thing.Transform.Translation.X, thing.Transform.Translation.Z, (uint)layer.FestivalID))).ToList();
+            all += theirs.Count;
+            if (!People.PeopleIn(game.GetFile(path)!.Data).SequenceEqual(theirs))
+                wrong.Add(path);
+        }
+
+        check("people in the files of the zones", string.Join(", ", wrong), "");
+        check("there are many of them", all > 1000, true);
+        check("a file that ends too soon", People.PeopleIn(game.GetFile($"bg/{zones[0]}/level/planevent.lgb")!.Data[..5000]).Count, 0);
+        check("no file at all", People.PeopleIn([]).Count, 0);
     }
 
     private static void Sorting(GameData game, WayFinder finder, Action<string, object?, object?> check)
@@ -88,7 +116,7 @@ internal static class WayChecks
         check("the same for somebody who has it", InOrder(craft, In(fair)), "coffer Open, craft Open");
         who.Bags.Clear();
 
-        var book = new WayBook(() => finder, who);
+        var book = new WayBook(() => finder, who, new PretendMarket());
         check("nothing before it is read", $"{book.Of(1).Count} {book.Judge == null} {book.Failed}", "0 True False");
         Wait(book);
         check("in a few words", string.Join(" / ", new[] { craft, In(craft), vendor, In(vendor) with { Container = Coffer + 1 } }.Select(way => book.InShort(Sort(way)[0]))), "craft / coffer: craft / vendor (locked) / coffer: vendor (locked)");
@@ -106,7 +134,7 @@ internal static class WayChecks
         who.Did = _ => false;
         check("other things done", judge.IsCurrent(), false);
 
-        var failing = new WayBook(() => throw new IOException(), who);
+        var failing = new WayBook(() => throw new IOException(), who, new PretendMarket());
         Wait(failing);
         check("nothing when that is not possible", $"{failing.Of(1).Count} {failing.Judge == null} {failing.Failed}", "0 True True");
     }
@@ -122,7 +150,7 @@ internal static class WayChecks
     private static void Pieces(GameData game, WayFinder finder, Action<string, object?, object?> check)
     {
         var items = game.GetExcelSheet<Item>()!;
-        var book = new WayBook(() => finder, new PretendCharacter { Bags = { [Price.Gil] = 1_200_000 } });
+        var book = new WayBook(() => finder, new PretendCharacter { Bags = { [Price.Gil] = 1_200_000 } }, new PretendMarket());
         Wait(book);
 
         string Best(uint item) => book.Of(item) is [var best, ..] ? $"{book.InShort(best)}{(best.Way.Places.Count > 0 ? $" @ {best.Way.Places[0]}" : "")}" : finder.IsGone(item) ? "gone" : "unknown";

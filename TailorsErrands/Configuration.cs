@@ -20,6 +20,9 @@ public class Configuration : IPluginConfiguration
     /// <summary>Size of the window, 1 is as large as the picture of the design. 0 until the player changes it.</summary>
     public float WindowScale { get; set; }
 
+    /// <summary>Whether to look up prices on Universalis.</summary>
+    public bool MarketPrices { get; set; } = true;
+
     /// <summary>By retainer. The game only knows the names after a summoning bell was used.</summary>
     public Dictionary<ulong, string> RetainerNames { get; set; } = [];
 

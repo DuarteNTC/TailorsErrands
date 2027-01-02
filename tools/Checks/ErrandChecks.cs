@@ -17,6 +17,7 @@ internal sealed class ErrandChecks(GameData game, ItemTags tags, WayFinder finde
     private readonly Lumina.Excel.ExcelSheet<Stain> stains = game.GetExcelSheet<Stain>()!;
     private PretendCharacter who = new();
     private Belongings mine = new();
+    private PretendMarket market = new();
 
     public void Run()
     {
@@ -25,6 +26,7 @@ internal sealed class ErrandChecks(GameData game, ItemTags tags, WayFinder finde
         this.AlreadyThere();
         this.OutOfReach();
         this.Dyes();
+        this.OnTheMarket();
         this.Anything();
     }
 
@@ -129,6 +131,53 @@ internal sealed class ErrandChecks(GameData game, ItemTags tags, WayFinder finde
         this.Expect("only the dyes are missing", "Now Visit Unsynrael [2 Pots of Standard Spectrum Dye] 432 gil", this.Dyed([1], both));
     }
 
+    // Pieces that are nowhere else, with prices.
+    private void OnTheMarket()
+    {
+        const uint Here = 63, Near = 65, Far = 406;
+        var onlyThere = this.items.Where(item => WayFinder.IsPiece(item) && finder.Of(item.RowId) is [{ Kind: WayKind.MarketBoard }]).Select(item => item.RowId).ToList();
+        var alone = onlyThere.Where(item => !finder.LikeIt(item).Any()).Take(4).ToArray();
+        var single = alone[0];
+        var pair = onlyThere.Select(item => (Item: item, Like: finder.LikeIt(item).Where(onlyThere.Contains).FirstOrDefault())).First(two => two.Like != 0);
+        var prices = new Dictionary<uint, (uint Price, uint World)>();
+        void Sells(params (uint Item, uint Price, uint World)[] some)
+        {
+            prices = some.ToDictionary(one => one.Item, one => (one.Price, one.World));
+            this.market.Knows = item => prices.TryGetValue(item, out var one) ? Only(one.Price, one.World) : new Quote(null, null, null);
+        }
+
+        static Quote Only(uint price, uint world) => new Listing(price, world, DateTime.UtcNow.AddHours(-2)) is var listing && world == Here ? new Quote(listing, listing, listing) : new Quote(null, world == Near ? listing : null, listing);
+        string Plan(params uint[] pieces) => string.Join(" | ", this.Plan([.. pieces.Select(piece => new LookPiece { Kind = PieceKind.Gear, Id = piece })])
+            .Select(errand => $"{errand.Turn} {errand.Title} [{string.Join(", ", errand.Gains.Select(gain => $"{Array.IndexOf(alone, gain.Item)}{(gain.Where.Length > 0 ? $" {gain.Where}" : "")}"))}]"
+                + $"{string.Concat(errand.Notes.Select(note => $" {note}"))}{string.Concat(errand.Costs.Select(cost => $" {finder.InWords(cost.Price)}{(cost.IsEnough ? "" : $" of {cost.Have}")}"))}{string.Concat(errand.Needs.Select(need => $" {need.Missing}"))}"));
+
+        this.Reset(1_000_000);
+        check("before the prices are there", Plan(alone), "Now Look on the market board [0, 1, 2, 3]");
+        Sells((alone[0], 4_000, Near), (alone[1], 5_000, Here), (alone[2], 6_000, Far), (alone[3], 7_000, Here));
+        check("world by world", Plan(alone), "Now Buy on the market board [1 On Gilgamesh, where you are, seen 2 hours ago, 3 On Gilgamesh, where you are, seen 2 hours ago, 0 On Midgardsormr, seen 2 hours ago, 2 On Halicarnassus, in another data center, seen 2 hours ago] 22,000 gil");
+        Sells((alone[0], 4_000, Here), (alone[1], 5_000, Here));
+        check("all on the same world", Plan(alone[..2]), "Now Buy on the market board [0, 1] On Gilgamesh, where you are, seen 2 hours ago 9,000 gil");
+        check("nobody sells the other two", Plan(alone), "Now Buy on the market board [0, 1] On Gilgamesh, where you are, seen 2 hours ago 9,000 gil | Later Look on the market board [2, 3] Nobody in your region sells one right now");
+        Sells((alone[0], 600_000, Here), (alone[1], 700_000, Here), (alone[2], 999_999_999, Here), (alone[3], 999_999_999, Here));
+        check("enough for one of them", Plan(alone[..2]), "Now Buy on the market board [0] On Gilgamesh, where you are, seen 2 hours ago 600,000 gil | Later Buy on the market board [1] On Gilgamesh, where you are, seen 2 hours ago 700,000 gil of 400000");
+        check("more than anybody has", Plan(alone[2..]), "Later Buy on the market board [2, 3] On Gilgamesh, where you are, seen 2 hours ago 1,999,999,998 gil of 1000000");
+        this.market.Knows = item => item == alone[0] ? Only(4_000, Here) : null;
+        check("one price is not known", Plan(alone[..2]), "Now Buy on the market board [0 On Gilgamesh, where you are, seen 2 hours ago, 1] 4,000 gil");
+
+        alone = [pair.Item, pair.Like];
+        Sells((pair.Item, 60_000, Here), (pair.Like, 5_000, Here));
+        check("the other one that looks the same is much cheaper", Plan(pair.Item), "Now Buy on the market board [1] On Gilgamesh, where you are, seen 2 hours ago 5,000 gil");
+        Sells((pair.Item, 60_000, Here), (pair.Like, 55_000, Here));
+        check("and not much cheaper", Plan(pair.Item), "Now Buy on the market board [0] On Gilgamesh, where you are, seen 2 hours ago 60,000 gil");
+        var dye = this.Id("General-purpose Jet Black Dye");
+        this.Reset(1_000_000);
+        this.market.Knows = item => item == dye || item == single ? Only(9_000, Here) : null;
+        check("dyes come in stacks", string.Join(" | ", this.Plan(this.Dyed([102], "Loboskin Shoes", "Mirage Bottoms")).SelectMany(errand => errand.Gains).Where(gain => gain.Item == dye).Select(gain => $"{gain.Count} {gain.Where} {gain.Prices[0].Count}")), "2  18000");
+        check("next to something else", string.Join(" | ", this.Plan([.. this.Dyed([102], "Loboskin Shoes"), new LookPiece { Kind = PieceKind.Gear, Id = single }]).SelectMany(errand => errand.Gains).Select(gain => gain.Where).Where(where => where.Length > 0)), "sold in stacks");
+        Sells((pair.Like, 55_000, Here));
+        check("only the other one is there", Plan(pair.Item), "Now Buy on the market board [1] On Gilgamesh, where you are, seen 2 hours ago 55,000 gil");
+    }
+
     // Any pieces, for people who did any part of the game and have any things.
     private void Anything()
     {
@@ -138,6 +187,7 @@ internal sealed class ErrandChecks(GameData game, ItemTags tags, WayFinder finde
         var random = new Random(7);
         var wrong = new List<string>();
         var (most, all, again) = (0d, 0, 0);
+        var asked = new List<int>();
         for (var round = 0; round < Rounds; round++)
         {
             this.Someone(random);
@@ -151,12 +201,14 @@ internal sealed class ErrandChecks(GameData game, ItemTags tags, WayFinder finde
             var plan = this.Plan(look);
             most = Math.Max(most, Stopwatch.GetElapsedTime(start).TotalMilliseconds);
             all += plan.Count;
+            asked.Add(this.market.Asked.Count);
             again += plan.Count - plan.DistinctBy(errand => (errand.Turn, errand.Title, errand.Place)).Count();
             foreach (var what in this.MistakesIn(plan, look).Take(1))
                 wrong.Add($"round {round}: {what}");
         }
 
         Console.WriteLine($"     {all} errands for {Rounds} looks, {again} of them to a place for the second time. The longest took {most:0} ms");
+        Console.WriteLine($"     prices wanted for a look: {asked.Average():0} on average, at most {asked.Max()}");
         check("mistakes", wrong.Count == 0 ? "" : $"{wrong.Count}, such as {string.Join(" || ", wrong.Take(4))}", "");
     }
 
@@ -171,6 +223,11 @@ internal sealed class ErrandChecks(GameData game, ItemTags tags, WayFinder finde
         };
         this.mine = new Belongings();
 
+        // Some prices are not known, some things nobody sells, and some are for sale for any price.
+        var known = random.Next(0, 101);
+        this.market = new PretendMarket { Knows = item => Dice(37, item) >= known ? null : new Quote(Some(41, item, 63), Some(43, item, 65), Some(47, item, 406)) };
+        Listing? Some(uint kind, uint item, uint world) => Dice(kind, item) < 30 ? null : new Listing((uint)Math.Min(999_999_999, Math.Exp(Dice(kind + 100, item) / 4.5)) + 1, world, null);
+
         uint Dice(uint kind, uint id) => ((((id + kind) * 2654435761) ^ seed) * 2246822519 >> 12) % 100;
     }
 
@@ -183,7 +240,7 @@ internal sealed class ErrandChecks(GameData game, ItemTags tags, WayFinder finde
         if (!pieces.IsSubsetOf(look))
             yield return "a piece from somewhere else";
 
-        var spent = new Dictionary<uint, uint>();
+        var spent = new Dictionary<uint, ulong>();
         foreach (var (i, errand) in plan.Index())
         {
             var words = this.InWords(errand);
@@ -206,7 +263,7 @@ internal sealed class ErrandChecks(GameData game, ItemTags tags, WayFinder finde
         }
     }
 
-    private void Reset(uint gil = 0) => (this.who, this.mine) = (new PretendCharacter { Bags = { [Price.Gil] = gil } }, new Belongings());
+    private void Reset(uint gil = 0) => (this.who, this.mine, this.market) = (new PretendCharacter { Bags = { [Price.Gil] = gil } }, new Belongings(), new PretendMarket());
 
     private uint Id(string name) => this.items.First(item => item.Name.ToString() == name).RowId;
 
@@ -216,7 +273,7 @@ internal sealed class ErrandChecks(GameData game, ItemTags tags, WayFinder finde
 
     private uint ItemOf(LookPiece piece) => piece.Kind switch { PieceKind.Gear => piece.Id, PieceKind.Unknown => 0u, _ => tags.UnlockItem(piece.Kind, piece.Id) };
 
-    private List<Errand> Plan(List<LookPiece> look) => Planner.For([.. look.Select(this.Want)], new Judge(finder, this.who), this.mine);
+    private List<Errand> Plan(List<LookPiece> look) => Planner.For([.. look.Select(this.Want)], new Judge(finder, this.who, this.market), this.mine);
 
     // Nearly what the plugin does.
     private Wanted Want(LookPiece piece)

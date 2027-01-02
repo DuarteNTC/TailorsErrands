@@ -1,3 +1,4 @@
+using System;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Lumina.Data;
@@ -38,6 +39,18 @@ internal sealed partial class Words(Language language)
     public static string Gil(uint count) => $"{Number(count)} gil";
 
     public static string Number(uint count) => count.ToString("N0", CultureInfo.InvariantCulture);
+
+    /// <summary>How long it has been.</summary>
+    /// <param name="time">UTC</param>
+    public static string Ago(DateTime time) => (DateTime.UtcNow - time) switch
+    {
+        { TotalMinutes: < 2 } => "just now",
+        { TotalHours: < 1 } passed => $"{passed.TotalMinutes:0} minutes ago",
+        { TotalHours: < 2 } => "an hour ago",
+        { TotalDays: < 1 } passed => $"{(int)passed.TotalHours} hours ago",
+        { TotalDays: < 2 } => "yesterday",
+        var passed => $"{(int)passed.TotalDays} days ago",
+    };
 
     /// <param name="chance">In percent.</param>
     public static string Chance(float chance) => chance >= 99.5f ? "Always" : string.Create(CultureInfo.InvariantCulture, $"Chance about {(chance >= 1 ? $"{chance:0}" : $"{chance:0.##}")}%");

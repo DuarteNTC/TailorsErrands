@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -146,24 +147,29 @@ public sealed class CardPhotos(ITextureProvider textures, IDataManager data, IPl
         const int Haze = 90, Step = 2;
         int width = picture.Width, height = picture.Height, count = width * height;
         var pixels = picture.Data;
-        var grey = Enlarge(background, width, height);
-        var gone = new bool[count];
-        var queue = new Queue<int>();
-        var group = new List<int>();
-        var seen = new bool[count];
+
+        // All of them are large, and there is a picture for each card.
+        var grey = ArrayPool<float>.Shared.Rent(count);
+        var gone = ArrayPool<bool>.Shared.Rent(count);
+        var seen = ArrayPool<bool>.Shared.Rent(count);
+        var queue = ArrayPool<int>.Shared.Rent(count); // a pixel gets in only once
+        Enlarge(background, grey, width, height);
+        gone.AsSpan(0, count).Clear();
+        seen.AsSpan(0, count).Clear();
+        int first = 0, last = 0;
 
         // Groups of pixels that are the same as the background. A few alone are a coincidence.
         for (var start = 0; start < count; start++)
         {
             if (seen[start] || !Same(start))
                 continue;
-            group.Clear();
             var atEdge = false;
             seen[start] = true;
-            queue.Enqueue(start);
-            while (queue.TryDequeue(out var at))
+            (first, last) = (0, 0);
+            queue[last++] = start;
+            while (first < last)
             {
-                group.Add(at);
+                var at = queue[first++];
                 int x = at % width, y = at / width;
                 atEdge |= x == 0 || y == 0 || x == width - 1 || y == height - 1;
                 Look(x > 0, at - 1);
@@ -172,21 +178,23 @@ public sealed class CardPhotos(ITextureProvider textures, IDataManager data, IPl
                 Look(y < height - 1, at + width);
             }
 
-            if (!atEdge && group.Count < 60)
+            if (!atEdge && last < 60)
                 continue;
-            foreach (var at in group)
+            foreach (var at in queue.AsSpan(0, last))
                 gone[at] = true;
         }
 
         // From there on, everything that only slowly gets brighter than the background is light and not a thing.
+        (first, last) = (0, 0);
         for (var at = 0; at < count; at++)
         {
             if (gone[at])
-                queue.Enqueue(at);
+                queue[last++] = at;
         }
 
-        while (queue.TryDequeue(out var at))
+        while (first < last)
         {
+            var at = queue[first++];
             int x = at % width, y = at / width;
             Spread(x > 0, at, at - 1);
             Spread(x < width - 1, at, at + 1);
@@ -204,6 +212,11 @@ public sealed class CardPhotos(ITextureProvider textures, IDataManager data, IPl
             pixels[(at * 4) + 3] = light < 2 ? (byte)0 : (byte)light;
         }
 
+        ArrayPool<float>.Shared.Return(grey);
+        ArrayPool<bool>.Shared.Return(gone);
+        ArrayPool<bool>.Shared.Return(seen);
+        ArrayPool<int>.Shared.Return(queue);
+
         int Over(int at, int colour) => pixels[(at * 4) + colour] - (int)MathF.Round(grey[at]);
 
         bool Same(int at) => MathF.Abs(pixels[at * 4] - grey[at]) <= 1 && MathF.Abs(pixels[(at * 4) + 1] - grey[at]) <= 1 && MathF.Abs(pixels[(at * 4) + 2] - grey[at]) <= 1;
@@ -213,7 +226,7 @@ public sealed class CardPhotos(ITextureProvider textures, IDataManager data, IPl
             if (!inside || seen[at] || !Same(at))
                 return;
             seen[at] = true;
-            queue.Enqueue(at);
+            queue[last++] = at;
         }
 
         void Spread(bool inside, int from, int at)
@@ -227,14 +240,13 @@ public sealed class CardPhotos(ITextureProvider textures, IDataManager data, IPl
             }
 
             gone[at] = true;
-            queue.Enqueue(at);
+            queue[last++] = at;
         }
     }
 
     // The same way the graphics card does it.
-    private static float[] Enlarge((byte[] Grey, int Width, int Height) small, int width, int height)
+    private static void Enlarge((byte[] Grey, int Width, int Height) small, float[] large, int width, int height)
     {
-        var large = new float[width * height];
         for (var y = 0; y < height; y++)
         {
             var v = Math.Clamp(((y + 0.5f) * small.Height / height) - 0.5f, 0, small.Height - 1);
@@ -248,7 +260,5 @@ public sealed class CardPhotos(ITextureProvider textures, IDataManager data, IPl
                 large[(y * width) + x] = float.Lerp(above, below, v - top);
             }
         }
-
-        return large;
     }
 }

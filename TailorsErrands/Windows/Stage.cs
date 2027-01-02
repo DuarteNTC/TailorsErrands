@@ -28,17 +28,22 @@ public sealed partial class Stage(Art art, ILettering lettering)
 
     private static ImDrawListPtr Canvas => ImGui.GetWindowDrawList();
 
+    /// <summary>Has everything made that the window needs in a size. That happens in the background, so call it in every frame until it is done.</summary>
+    /// <returns>Whether it is.</returns>
+    public bool Prepare(float scale)
+    {
+        art.Want(scale);
+        this.canWrite = lettering.Want(scale);
+        return this.canWrite && art.Settled;
+    }
+
     /// <summary>Call it inside of the window, before drawing.</summary>
     /// <param name="changing">While the size still changes, everything is drawn with what was made for the size before.</param>
     /// <returns>False while there is nothing to draw with yet.</returns>
     public bool Begin(float scale, bool changing)
     {
         if (!changing)
-        {
-            art.Want(scale);
-            this.canWrite = lettering.Want(scale);
-        }
-
+            this.Prepare(scale);
         var corner = ImGui.GetWindowPos();
         this.origin = new Vector2(MathF.Floor(corner.X), MathF.Floor(corner.Y));
         this.Scale = scale;

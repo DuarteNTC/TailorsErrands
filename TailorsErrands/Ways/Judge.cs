@@ -42,7 +42,8 @@ public sealed record QuestLine(int Left, string Next, Location? Place);
 /// Weighs the ways to get things for the character who is logged in: about how many minutes of play each one takes. That is rough, and only good for putting the
 /// easiest one first, so nobody gets to see the numbers. Everything is remembered, but the character moves on, so make a new one every now and then.
 /// </summary>
-public sealed class Judge(WayFinder finder, ICharacter character)
+/// <param name="market">Knows the prices on the market board. Null if nobody does.</param>
+public sealed class Judge(WayFinder finder, ICharacter character, IMarket? market = null)
 {
     private const float Never = 6000, Trip = 2.5f, Talk = 0.5f, OneQuest = 12;
     private const uint Mgp = 29;
@@ -52,9 +53,10 @@ public sealed class Judge(WayFinder finder, ICharacter character)
     private readonly Dictionary<uint, QuestLine?> lines = [];
     private readonly Dictionary<uint, bool> visited = [];
 
-    // What the character was asked, and the answers.
+    // What the character and the market were asked, and the answers.
     private readonly Dictionary<(NeedKind Kind, uint Id), bool?> needs = [];
     private readonly Dictionary<uint, uint> counts = [];
+    private readonly Dictionary<uint, Quote?> quotes = [];
 
     // Two things can be traded for each other, so the search has to end somewhere: at what it is looking into already.
     private readonly HashSet<uint> sorting = [], earning = [];
@@ -63,11 +65,13 @@ public sealed class Judge(WayFinder finder, ICharacter character)
 
     public WayFinder Finder => finder;
 
-    /// <summary>Whether everything found out here still holds, because the character still gives the same answers.</summary>
+    /// <summary>Whether everything found out here still holds, because the character still gives the same answers and the market has the same prices.</summary>
     public bool IsCurrent() => this.level == character.Level && this.counts.All(count => character.CountOf(count.Key) == count.Value)
-        && this.needs.All(need => character.Has(new Need(need.Key.Kind, need.Key.Id, string.Empty)) == need.Value);
+        && this.needs.All(need => character.Has(new Need(need.Key.Kind, need.Key.Id, string.Empty)) == need.Value)
+        && this.quotes.All(quote => market?.Find(quote.Key) == quote.Value);
 
-    public bool? Has(Need need) => this.needs.TryGetValue((need.Kind, need.Id), out var known) ? known : this.needs[(need.Kind, need.Id)] = character.Has(need);
+    public bool? Has(Need need)
+        => need.Kind == NeedKind.Listing ? false : this.needs.TryGetValue((need.Kind, need.Id), out var known) ? known : this.needs[(need.Kind, need.Id)] = character.Has(need);
 
     public uint CountOf(uint item) => this.counts.TryGetValue(item, out var known) ? known : this.counts[item] = character.CountOf(item);
 
@@ -162,21 +166,23 @@ public sealed class Judge(WayFinder finder, ICharacter character)
         minutes += places.DistinctBy(place => place.Zone).Sum(place => Trip + (finder.Remoteness(place) / 2f) + (this.CanVisit(place) ? 0 : 120));
         minutes += places.DistinctBy(place => (place.Zone, place.Person)).Count() * Talk;
         minutes += ways.SelectMany(way => way.Needs).Distinct().Sum(this.Unlock);
-        foreach (var runs in acts.Where(act => act.Way != null).GroupBy(act => (act.Way!.Kind, act.Way.Title)))
+        foreach (var runs in acts.Where(act => act.Way != null).GroupBy(act => (act.Way!.Kind, act.Way.Title, act.Way.World)))
         {
             var tries = runs.Select(act => act.Count * 100 / act.Way!.Chance).ToList();
-            minutes += this.OneTry(runs.First().Way!) * (runs.Key.Kind == WayKind.MarketBoard ? MathF.Sqrt(tries.Sum()) : (tries.Max() + tries.Sum()) / 2);
+            minutes += this.OneTry(runs.First().Way!) * (runs.Key.World != 0 ? 1 : runs.Key.Kind == WayKind.MarketBoard ? MathF.Sqrt(tries.Sum()) : (tries.Max() + tries.Sum()) / 2);
         }
 
-        var prices = new Dictionary<uint, uint>();
+        var prices = new Dictionary<uint, long>();
         foreach (var (price, times) in acts.Where(act => act.Way is { Materials: false, Kind: not WayKind.Event }).SelectMany(act => act.Way!.Prices.Select(price => (price, act.Count))))
-            prices[price.Item] = prices.GetValueOrDefault(price.Item) + (price.Count * times);
+            prices[price.Item] = prices.GetValueOrDefault(price.Item) + ((long)price.Count * times);
         return MathF.Min(Never, minutes + prices.Sum(price => this.Earn(price.Key, price.Value)));
     }
 
     /// <summary>Puts first what is easiest for the character, and last what does not lead anywhere.</summary>
     public IReadOnlyList<Option> Sort(uint item, IReadOnlyList<Way> ways)
     {
+        ways = [.. ways.Select(way => way.IsMarket && this.QuoteFor(item) is { } quote ? finder.WithPrice(way, item, quote, this.CountOf(Price.Gil)) : way)];
+
         // Many events come back each year under a new number, and only the last time matters.
         var events = ways.Where(way => way.Kind == WayKind.Event).ToList();
         var last = events.FirstOrDefault(way => this.ReachOf(way) != Reach.Closed) ?? events.MaxBy(FestivalOf);
@@ -208,6 +214,8 @@ public sealed class Judge(WayFinder finder, ICharacter character)
         return options;
     }
 
+    private Quote? QuoteFor(uint item) => this.quotes.TryGetValue(item, out var known) ? known : this.quotes[item] = market?.Find(item);
+
     private static uint FestivalOf(Way way) => way.Needs.Where(need => need.Kind == NeedKind.Event).Select(need => need.Id).FirstOrDefault();
 
     // Places the character has been to, if there are any.
@@ -238,6 +246,7 @@ public sealed class Judge(WayFinder finder, ICharacter character)
         {
             NeedKind.Level or NeedKind.Achievement => 240,
             NeedKind.Book => 60,
+            NeedKind.Listing => 600,
             _ => 120,
         },
     };
@@ -246,7 +255,7 @@ public sealed class Judge(WayFinder finder, ICharacter character)
     private float OneTry(Way way) => way.Kind switch
     {
         WayKind.Vendor or WayKind.GrandCompany or WayKind.Exchange or WayKind.Upgrade or WayKind.OnlineStore => 0,
-        WayKind.MarketBoard => Trip + Talk + this.CountOf(Price.Gil) switch { >= 1_000_000 => 4, >= 100_000 => 10, _ => 40 }, // nobody knows the price before
+        WayKind.MarketBoard => Trip + Talk + (way.World != 0 ? way.Trouble : this.CountOf(Price.Gil) switch { >= 1_000_000 => 4, >= 100_000 => 10, _ => 40 }), // without a price it can cost anything
         WayKind.Craft => 4 + (way.Trouble / 10) + (3 * way.Prices.Count(price => this.CountOf(price.Item) < price.Count)),
         WayKind.Quest => OneQuest * (this.QuestsTo(way.Quest)?.Left ?? 1),
         WayKind.Duty => this.OneRun(way),
@@ -275,11 +284,13 @@ public sealed class Judge(WayFinder finder, ICharacter character)
     }
 
     // To have enough of something. What is at hand costs little, but more the larger a part of it goes.
-    private float Earn(uint item, uint count)
+    private float Earn(uint item, long count)
     {
         var have = this.CountOf(item);
-        if (item == Price.Gil || finder.IsCurrency(item))
-            return have >= count ? 5f * count / have : 30 + (240 * MathF.Min(1, (float)(count - have) / item switch { Price.Gil => 1_000_000, Mgp => 500_000, _ => finder.MostOf(item) }));
+        if (item == Price.Gil) // four hours for a million. Somebody who has a lot makes it faster, but would not throw it away either.
+            return (240 * (count / 1_000_000f) * Math.Clamp((float)count / Math.Max(have, 1), 0.1f, 1)) + (have >= count ? 0 : 30);
+        if (finder.IsCurrency(item))
+            return have >= count ? 5f * count / have : 30 + (240 * MathF.Min(1, (float)(count - have) / (item == Mgp ? 500_000 : finder.MostOf(item))));
         if (have >= count)
             return 0;
         if (this.earning.Count == Deepest || !this.earning.Add(item))
@@ -288,7 +299,7 @@ public sealed class Judge(WayFinder finder, ICharacter character)
             return Never;
         }
 
-        var minutes = this.Of(item) is [var best, ..] ? this.Weigh([new Deed(item, count - have, best.Way)]) : Never;
+        var minutes = this.Of(item) is [var best, ..] ? this.Weigh([new Deed(item, (uint)(count - have), best.Way)]) : Never;
         this.earning.Remove(item);
         return minutes;
     }

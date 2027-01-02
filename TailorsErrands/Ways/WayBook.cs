@@ -5,13 +5,14 @@ using System.Threading.Tasks;
 namespace TailorsErrands.Ways;
 
 /// <summary>The ways to get things, sorted for the character who is logged in.</summary>
-public sealed class WayBook(Func<WayFinder> createFinder, ICharacter character)
+public sealed class WayBook(Func<WayFinder> createFinder, ICharacter character, IMarket market)
 {
     private const int Fresh = 2000; // milliseconds. A quest may be finished while the page about it is open.
 
     private Task<WayFinder>? finder;
     private Judge? judge;
     private long judgeUntil;
+    private int judgedWith; // the version of the prices
 
     /// <summary>Null while it is still being read, and if that failed.</summary>
     public WayFinder? Finder => this.finder is { IsCompletedSuccessfully: true } ready ? ready.Result : null;
@@ -26,10 +27,10 @@ public sealed class WayBook(Func<WayFinder> createFinder, ICharacter character)
             if (this.Finder is not { } finder)
                 return null;
             var now = Environment.TickCount64;
-            if (this.judge?.Finder == finder && now < this.judgeUntil)
+            if (this.judge?.Finder == finder && now < this.judgeUntil && this.judgedWith == market.Version)
                 return this.judge;
-            this.judgeUntil = now + Fresh;
-            return this.judge = this.judge?.Finder == finder && this.judge.IsCurrent() ? this.judge : new Judge(finder, character);
+            (this.judgeUntil, this.judgedWith) = (now + Fresh, market.Version);
+            return this.judge = this.judge?.Finder == finder && this.judge.IsCurrent() ? this.judge : new Judge(finder, character, market);
         }
     }
 
@@ -42,7 +43,10 @@ public sealed class WayBook(Func<WayFinder> createFinder, ICharacter character)
         return made;
     });
 
-    public bool? Has(Need need) => character.Has(need);
+    /// <summary>Whether the prices on the market board are known.</summary>
+    public MarketState Prices => market.State;
+
+    public bool? Has(Need need) => need.Kind == NeedKind.Listing ? false : character.Has(need);
 
     /// <summary>The ways to get an item, the easiest one first. Empty while <see cref="Finder"/> is null.</summary>
     public IReadOnlyList<Option> Of(uint item) => this.Judge?.Of(item) ?? [];
@@ -54,6 +58,7 @@ public sealed class WayBook(Func<WayFinder> createFinder, ICharacter character)
     public string InShort(Option option)
     {
         var inner = this.Inside(option.Way);
-        return option.Way.Short + (inner.Count > 0 ? $": {inner[0].Way.Short}" : string.Empty) + (option.Reach == Reach.Locked ? " (locked)" : string.Empty);
+        var isLocked = option.Reach == Reach.Locked && !option.Way.IsMarket; // it says so itself
+        return option.Way.Short + (inner.Count > 0 ? $": {inner[0].Way.Short}" : string.Empty) + (isLocked ? " (locked)" : string.Empty);
     }
 }

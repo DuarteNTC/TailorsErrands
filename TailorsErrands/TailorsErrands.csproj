@@ -2,22 +2,29 @@
 <Project Sdk="Dalamud.NET.Sdk/15.0.0">
   <PropertyGroup>
     <!-- The release tag must match this version: 0.1.0.0 is released with tag v0.1.0.0 -->
-    <Version>0.12.0.0</Version>
+    <Version>0.13.0.0</Version>
+
+    <!-- Also for test versions: the loops over the pictures take several times as long without it. -->
+    <Optimize>true</Optimize>
 
     <!-- Plugin manifest. DalamudPackager turns these into TailorsErrands.json at build time. -->
     <Name>Tailor's Errands</Name>
     <Author>DuarteNTC</Author>
     <Punchline>Paste a look you like and find out how to get every piece.</Punchline>
-    <Description>Paste the link of a glamour from Eorzea Collection and Tailor's Errands turns it into a list of errands: which pieces and dyes it needs, what you already own, and the easiest way for your character to get the rest. Once you have them, it puts the look on one of your glamour plates. In the atelier you make looks of your own from every piece in the game, and give them to friends as text.
+    <Description>Paste the link of a glamour from Eorzea Collection and Tailor's Errands turns it into a list of errands: which pieces and dyes it needs, what you already own, and the easiest way for your character to get the rest, with prices from the market board. Once you have them, it puts the look on one of your glamour plates. In the atelier you make looks of your own from every piece in the game, and give them to friends as text.
 
 Commands:
 /errands - open the main window</Description>
     <RepoUrl>https://github.com/DuarteNTC/TailorsErrands</RepoUrl>
     <IconUrl>https://raw.githubusercontent.com/DuarteNTC/TailorsErrands/main/images/icon.png</IconUrl>
     <Tags>utility</Tags>
-    <Changelog>New: the errands for a whole look, in the tab next to its pieces. They are in the order that is easiest for your character, by your level, gil, currencies, quests and duties, and by where you have been: what you can do now comes first, then what needs something else before it. One trip or duty is good for as many pieces as possible, what has to be traded in comes before the trade, and the dyes you lack are in it too. If another piece looks the same and is easier to get, the plan takes that one. It changes by itself with what you get.
+    <Changelog>New: what a piece costs on the market board right now, with the tax, on your world or on another one where you save enough for the trip. The errands put everything to buy together, sorted by world and with the sum, and a piece that is cheap there comes before one that takes many duties. The prices are from Universalis, where players share them. The plugin sends it the numbers of the items and of your world, nothing else. To switch that off, right-click the frame of the window.
 
-Also: find out how to get every piece. A look shows the easiest way for each piece you lack, and a click on the piece lists all of them with the price, the place and what has to be done first: vendors, trades, the market board, recipes, quests, duties, events, the online store and more. Buttons open the map, your crafting log or the Duty Finder at the right place. If you have another piece that looks the same, the look says so, and "Use it" puts that one into it.
+Faster: the window is there as soon as you open it, and the game no longer stutters while the plugin finds out how to get things.
+
+Also: the errands for a whole look, in the tab next to its pieces. They are in the order that is easiest for your character, by your level, gil, currencies, quests and duties, and by where you have been: what you can do now comes first, then what needs something else before it. One trip or duty is good for as many pieces as possible, what has to be traded in comes before the trade, and the dyes you lack are in it too. If another piece looks the same and is easier to get, the plan takes that one. It changes by itself with what you get.
+
+Find out how to get every piece: a look shows the easiest way for each piece you lack, and a click on the piece lists all of them with the price, the place and what has to be done first: vendors, trades, the market board, recipes, quests, duties, events, the online store and more. Buttons open the map, your crafting log or the Duty Finder at the right place. If you have another piece that looks the same, the look says so, and "Use it" puts that one into it.
 
 The atelier behind the scissors on the left makes looks of your own from every piece and dye in the game, whether you own it or not. Edit an imported look in it, and export your own as text for a friend or line by line for Eorzea Collection. A button puts a look you have on one of your 20 glamour plates, and the game asks you before it saves. The window is a tailor's book now, your looks are its catalog, and an open look shows your character wearing it, to turn, move and look at up close. Hold Ctrl and click a piece to remove it from a look, and put it back from the Removed tab. Sync reads everything you own again and lists which storages are up to date and which ones to open. Fixed: pieces shown as in the armoire that are no longer there. Open your armoire once so the plugin can remember what is in it.</Changelog>
   </PropertyGroup>

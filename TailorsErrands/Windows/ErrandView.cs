@@ -158,8 +158,11 @@ public sealed class ErrandView(Stage stage, PieceList pieces, WayBook book, Guid
             baseline = stage.Write(errand.Title.EndsWith(place.Person, StringComparison.Ordinal) ? (place with { Person = string.Empty }).ToString() : place.ToString(), Style.Detail, Ink.Dark, left, baseline, EndAt(baseline));
         foreach (var note in errand.Notes)
             baseline = stage.Write(note, Style.Detail, Ink.Soft, left, baseline, EndAt(baseline));
-        if (way?.Kind == WayKind.MarketBoard)
-            baseline = stage.Write("The prices are not known before you look.", Style.Detail, Ink.Soft, left, baseline, EndAt(baseline));
+        if (way is { IsMarket: true, IsSoldOut: false })
+        {
+            foreach (var isKnown in errand.Gains.Select(gain => gain.Prices.Count > 0).Distinct())
+                baseline = stage.Write(guidepost.AboutPrices(isKnown, errand.Gains.Count > 1), Style.Detail, Ink.Soft, left, baseline, EndAt(baseline));
+        }
 
         var row = MathF.Max(baseline - 14, y + 34);
         foreach (var (i, gain) in errand.Gains.Index())

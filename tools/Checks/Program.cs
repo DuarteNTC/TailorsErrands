@@ -223,6 +223,7 @@ Check($"outfits that are also a piece of gear, of {outfits.Count}", outfits.Coun
 
 AtelierChecks.Run(game, matcher, (name, actual, expected) => Check($"atelier: {name}", actual, expected));
 var finder = WayChecks.Run(game, tags, (name, actual, expected) => Check($"ways: {name}", actual, expected));
+MarketChecks.Run(game, finder, (name, actual, expected) => Check($"market: {name}", actual, expected));
 new ErrandChecks(game, tags, finder, (name, actual, expected) => Check($"errands: {name}", actual, expected)).Run();
 CameraChecks.Run((name, actual, expected) => Check($"camera: {name}", actual, expected));
 

@@ -1,8 +1,8 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Linq;
 using Lumina;
-using Lumina.Data.Files;
 using Lumina.Data.Parsing.Layer;
 using Lumina.Excel.Sheets;
 
@@ -12,9 +12,13 @@ namespace TailorsErrands.Ways;
 internal sealed class People
 {
     private const byte Person = 8; // type of a row in the Level sheet
+    private const int Unreachable = 9; // see TroubleOfUse
 
-    // The game's files with the people of a zone.
-    private static readonly string[] Layers = ["planevent", "planlive", "planner", "planmap"];
+    // The game's files with the people of a zone. There is also planmap, but nobody in there has a shop.
+    private static readonly string[] Layers = ["planevent", "planlive", "planner"];
+
+    /// <summary>How many things a person can have to offer.</summary>
+    internal const int Offers = 32;
 
     private readonly GameData game;
     private readonly Words words;
@@ -78,16 +82,19 @@ internal sealed class People
         41 or 48 or 60 or 61 => 4, // Eureka, Bozja, cosmic exploration, the Occult Crescent
         49 => 5, // Island Sanctuary
         13 or 14 => 6, // housing
-        _ => 9, // duties and copies of zones for quests
+        _ => Unreachable, // duties and copies of zones for quests
     };
 
     private Location? Name(uint territory, uint map, float x, float y, string person)
     {
-        if (this.game.GetExcelSheet<TerritoryType>()!.GetRowOrDefault(territory) is not { } zone || TroubleOfUse(zone.TerritoryIntendedUse.RowId) == 9)
+        if (this.game.GetExcelSheet<TerritoryType>()!.GetRowOrDefault(territory) is not { } zone || TroubleOfUse(zone.TerritoryIntendedUse.RowId) == Unreachable)
             return null;
         var name = zone.PlaceName.ValueNullable?.Name.ToString() ?? string.Empty;
         return name.Length == 0 ? null : new Location(territory, map, x, y, name, person);
     }
+
+    /// <summary>One of the numbers in <see cref="ENpcBase.ENpcData"/>. That one looks for each of them in 25 sheets, which takes half a second for everybody.</summary>
+    internal static uint OfferOf(ENpcBase person, int i) => person.ExcelPage.ReadUInt32(person.RowOffset + ((uint)i * sizeof(uint)));
 
     // What a person has to offer is a list of numbers, and the upper half of each tells what it is. Many lead to the next list.
     private void FindKeepers(Supplement supplement)
@@ -99,8 +106,8 @@ internal sealed class People
         var nests = this.game.GetSubrowExcelSheet<CustomTalkNestHandlers>()!;
         foreach (var person in this.game.GetExcelSheet<ENpcBase>()!)
         {
-            foreach (var offer in person.ENpcData)
-                Visit(person.RowId, offer.RowId, 0);
+            for (var i = 0; i < Offers; i++)
+                Visit(person.RowId, OfferOf(person, i), 0);
         }
 
         foreach (var trader in this.game.GetExcelSheet<FateShop>()!) // the row is that of the person
@@ -206,17 +213,15 @@ internal sealed class People
         foreach (var zone in zones)
         {
             var sharing = zone.OrderBy(one => TroubleOfUse(one.TerritoryIntendedUse.RowId)).ThenBy(one => one.RowId).ToList();
+            if (TroubleOfUse(sharing[0].TerritoryIntendedUse.RowId) == Unreachable)
+                continue; // three of four files are about these, and reading them all makes the whole game stutter
             var territories = sharing.Select(one => one.RowId).ToArray();
             foreach (var file in Layers)
             {
-                foreach (var layer in this.Read($"bg/{zone.Key}{Folder}{file}.lgb"))
+                foreach (var (person, x, z, festival) in PeopleIn(this.game.GetFile($"bg/{zone.Key}{Folder}{file}.lgb")?.Data ?? []))
                 {
-                    foreach (var thing in layer.InstanceObjects.Where(thing => thing.AssetType == LayerEntryType.EventNPC))
-                    {
-                        var person = ((LayerCommon.ENPCInstanceObject)thing.Object).ParentData.ParentData.BaseId;
-                        if (people.Contains(person))
-                            found.Add((person, territories, sharing[0].Map.RowId, thing.Transform.Translation.X, thing.Transform.Translation.Z, layer.FestivalID));
-                    }
+                    if (people.Contains(person))
+                        found.Add((person, territories, sharing[0].Map.RowId, x, z, festival));
                 }
             }
         }
@@ -224,15 +229,40 @@ internal sealed class People
         return found;
     }
 
-    private LayerCommon.Layer[] Read(string path)
+    /// <summary>
+    /// The people in a file of a zone. Lumina reads these files too (LgbFile), but it makes an object of everything in there. For all zones together that is so much that
+    /// the garbage collector stops the whole game several times, for a quarter of a second each. So this only looks at the numbers that matter.
+    /// </summary>
+    internal static List<(uint Person, float X, float Z, uint Festival)> PeopleIn(byte[] file)
     {
+        // All places are in bytes. The file has a list of its layers, and each layer one of the things in it. These lists say how far away from their start something is.
+        const int Layers = 36, List = 8, Count = 12, Festival = 24; // the first in the file, the others in a layer
+        const int X = 12, Z = 20, Person = 48; // in a thing. Its kind comes first.
+        var found = new List<(uint, float, float, uint)>();
+        if (file.Length < Layers)
+            return found; // the zone does not have this one
         try
         {
-            return this.game.GetFile<LgbFile>(path)?.Layers ?? [];
+            for (var i = 0; i < Number(Layers - 4); i++)
+            {
+                var layer = Layers + Number(Layers + (4 * i));
+                var things = layer + Number(layer + List);
+                for (var j = 0; j < Number(layer + Count); j++)
+                {
+                    var thing = things + Number(things + (4 * j));
+                    if (Number(thing) == (int)LayerEntryType.EventNPC)
+                        found.Add(((uint)Number(thing + Person), Distance(thing + X), Distance(thing + Z), (ushort)Number(layer + Festival)));
+                }
+            }
+
+            int Number(int at) => BinaryPrimitives.ReadInt32LittleEndian(file.AsSpan(at));
+            float Distance(int at) => BinaryPrimitives.ReadSingleLittleEndian(file.AsSpan(at));
         }
-        catch (Exception)
+        catch (ArgumentOutOfRangeException)
         {
-            return []; // a kind of file the reader does not know. The other sources of places are still there.
+            found.Clear(); // a kind of file this does not know. The other sources of places are still there.
         }
+
+        return found;
     }
 }

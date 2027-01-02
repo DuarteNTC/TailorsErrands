@@ -40,6 +40,9 @@ public enum WayKind
 public readonly record struct Price(uint Item, uint Count)
 {
     public const uint Gil = 1;
+
+    /// <summary>For more than one. Somebody can ask for a billion on the market board, and several of those would not fit in here.</summary>
+    public Price Times(ulong many) => this with { Count = (uint)Math.Min(uint.MaxValue, this.Count * many) };
 }
 
 /// <summary>Where somebody stands, with the coordinates the map shows.</summary>
@@ -89,6 +92,9 @@ public enum NeedKind
 
     /// <summary>A zone the character must have been to. The number is its row in TerritoryType.</summary>
     Zone,
+
+    /// <summary>Somebody has to sell it on the market board, and nobody does.</summary>
+    Listing,
 }
 
 /// <summary>Something the character must have done or reached.</summary>
@@ -150,6 +156,12 @@ public sealed record Way(WayKind Kind, uint Icon, string Title, string Short)
     /// <summary>Where to go. All of them do, the ones that are easy to reach are first.</summary>
     public IReadOnlyList<Location> Places { get; init; } = [];
 
+    /// <summary>To buy it on the market board. Something that comes in a coffer from there is not sold itself.</summary>
+    public bool IsMarket => this.Kind == WayKind.MarketBoard && this.Container == 0;
+
+    /// <summary>It is only on the market board, and nobody sells one.</summary>
+    public bool IsSoldOut => this.Needs.Any(need => need.Kind == NeedKind.Listing);
+
     /// <summary>It takes real money.</summary>
     public bool IsPaid { get; init; } = Kind == WayKind.OnlineStore;
 
@@ -184,6 +196,9 @@ public sealed record Way(WayKind Kind, uint Icon, string Title, string Short)
 
     /// <summary>Row in the ContentFinderCondition sheet, 0 if it is not about one that the Duty Finder has.</summary>
     public uint Duty { get; init; }
+
+    /// <summary>The world to buy it on. A row in the World sheet, 0 if the price is not known or it is not about the market board.</summary>
+    public uint World { get; init; }
 
     /// <summary>A page on the internet, or empty.</summary>
     public string Link { get; init; } = string.Empty;

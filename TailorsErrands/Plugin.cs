@@ -15,6 +15,7 @@ using Lumina.Excel;
 using Lumina.Excel.Sheets;
 using TailorsErrands.Character;
 using TailorsErrands.Looks;
+using TailorsErrands.Market;
 using TailorsErrands.Owned;
 using TailorsErrands.Plates;
 using TailorsErrands.Ways;
@@ -38,6 +39,7 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] internal static IClientState ClientState { get; private set; } = null!;
     [PluginService] internal static ICondition Condition { get; private set; } = null!;
     [PluginService] internal static IObjectTable ObjectTable { get; private set; } = null!;
+    [PluginService] internal static IPlayerState PlayerState { get; private set; } = null!;
     [PluginService] internal static ITextureReadbackProvider TextureReadback { get; private set; } = null!;
     [PluginService] internal static IFramework Framework { get; private set; } = null!;
     [PluginService] internal static IChatGui ChatGui { get; private set; } = null!;
@@ -47,13 +49,15 @@ public sealed class Plugin : IDalamudPlugin
     private readonly WindowSystem windowSystem = new("TailorsErrands");
     private readonly MainWindow mainWindow;
     private readonly LinkReader linkReader = new();
+    private readonly Universalis universalis = new();
+    private readonly MarketPrices prices;
     private readonly OwnedItems owned;
     private readonly CharacterPreview preview;
     private readonly Art art;
     private readonly Lettering lettering;
     private readonly CardPhotos photos;
     private readonly PlateMaker plateMaker;
-    private long nextPlateUpdate;
+    private long nextUpdate;
 
     // Runs off the main thread: game objects (IObjectTable etc.) are not accessible in here.
     public Plugin()
@@ -67,7 +71,8 @@ public sealed class Plugin : IDalamudPlugin
         this.lettering = new Lettering(PluginInterface.UiBuilder, Log);
         this.photos = new CardPhotos(TextureProvider, DataManager, Log);
         var stage = new Stage(this.art, this.lettering);
-        var book = new WayBook(CreateWayFinder, this.owned);
+        this.prices = new MarketPrices(this.universalis.AskAsync, () => PlayerState.IsLoaded ? PlayerState.CurrentWorld.RowId : 0, () => configuration.MarketPrices, () => Environment.TickCount64, line => Log.Information("{Line}", line));
+        var book = new WayBook(CreateWayFinder, this.owned, this.prices);
         var pieces = new PieceList(stage, CreateTags, book);
         var names = new EnglishNames(DataManager);
         var guidepost = new Guidepost(stage, book, new GameGuide(GameGui));
@@ -110,6 +115,7 @@ public sealed class Plugin : IDalamudPlugin
         this.lettering.Dispose();
         this.art.Dispose();
         this.linkReader.Dispose();
+        this.universalis.Dispose();
     }
 
     private static LookMatcher CreateMatcher() => new(
@@ -186,10 +192,11 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnUpdate(IFramework framework)
     {
-        if (Environment.TickCount64 < this.nextPlateUpdate)
+        if (Environment.TickCount64 < this.nextUpdate)
             return;
-        this.nextPlateUpdate = Environment.TickCount64 + 100;
+        this.nextUpdate = Environment.TickCount64 + 100;
         this.plateMaker.Update();
+        this.prices.Update();
     }
 
     private void ToggleMainUi() => this.mainWindow.Toggle();

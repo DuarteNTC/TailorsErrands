@@ -160,6 +160,8 @@ public sealed class WayView(Stage stage, PieceList pieces, WayBook book, Guidepo
         var baseline = stage.Write(way.Title, Style.Status, reach == Reach.Closed ? Ink.Soft : Ink.Dark, left, y + 22, right) - 3;
         foreach (var note in way.Notes)
             baseline = stage.Write(note, Style.Detail, Ink.Soft, left, baseline, EndAt(baseline));
+        if (way is { IsMarket: true, IsSoldOut: false })
+            baseline = stage.Write(guidepost.AboutPrices(way.World != 0, false), Style.Detail, Ink.Soft, left, baseline, EndAt(baseline));
         if (way.Materials)
             baseline = this.DrawMaterials(way.Prices, left, baseline + 2);
         else

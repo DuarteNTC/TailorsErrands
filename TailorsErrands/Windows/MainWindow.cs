@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Numerics;
@@ -49,6 +50,11 @@ public sealed class MainWindow : Window
     private float? pulledFrom; // how far the mouse was from the corner of the window when it took hold of it
     private bool wantsLink;
 
+    private readonly long prepareUntil = Environment.TickCount64 + 60_000; // whatever goes wrong, it does not go on forever
+    private bool prepared;
+    private long opened;
+    private bool seen;
+
     public MainWindow(Configuration configuration, LookImporter importer, Stage stage, PieceList pieces, PlateView plates, WayView ways, ErrandView errands, LookPictures pictures, CardPhotos photos,
         ICharacterPreview preview, IPlayer player, Func<Wardrobe> createWardrobe, EnglishNames names)
         : base("Tailor's Errands###TailorsErrandsMain", Bare)
@@ -74,13 +80,19 @@ public sealed class MainWindow : Window
     /// <summary>Makes way while the game asks about a glamour plate, because our window is always in front of those of the game.</summary>
     public override bool DrawConditions() => !this.plates.IsAsked;
 
+    // This runs in every frame, also while the window is closed. The pictures and letters take a moment to make, and the player should not have to wait for them.
+    public override void PreOpenCheck()
+    {
+        if (this.prepared || Environment.TickCount64 > this.prepareUntil)
+            return;
+        this.prepared = this.stage.Prepare(this.FittingScale());
+        if (this.prepared)
+            this.catalog.Prepare(this.configuration.Looks);
+    }
+
     public override void PreDraw()
     {
-        var screen = ImGui.GetMainViewport().Size;
-        var largest = MathF.Max(Smallest, MathF.Min(screen.X / Art.Size.X, screen.Y / Art.Size.Y));
-        if (this.scale == 0)
-            this.scale = this.configuration.WindowScale > 0 ? this.configuration.WindowScale : 0.72f * largest;
-        this.scale = Math.Clamp(this.scale, Smallest, MathF.Max(largest, 1));
+        this.scale = this.FittingScale();
         this.Size = Art.Size * this.scale / ImGuiHelpers.GlobalScale;
 
         // Clicks next to the outline of the window belong to the game.
@@ -91,7 +103,11 @@ public sealed class MainWindow : Window
 
     public override void PostDraw() => Ink.Pop();
 
-    public override void OnOpen() => this.pieces.Load(this.configuration.Looks);
+    public override void OnOpen()
+    {
+        this.opened = Stopwatch.GetTimestamp();
+        this.pieces.Load(this.configuration.Looks);
+    }
 
     public void OpenWith(string text)
     {
@@ -119,6 +135,9 @@ public sealed class MainWindow : Window
         this.ReadBelongings();
         if (!this.stage.Begin(this.scale, this.pulledFrom != null))
             return;
+        if (!this.seen)
+            Plugin.Log.Information("The window was there {Time:0} ms after it was opened", Stopwatch.GetElapsedTime(this.opened).TotalMilliseconds);
+        this.seen = true;
 
         // What the clicks below change is drawn in the next frame, so everything here is on the page it belongs to.
         this.showSync &= this.belongings != null;
@@ -134,6 +153,15 @@ public sealed class MainWindow : Window
             this.DrawNote(atelier && !sync ? 540 : 356);
         this.DrawCorner();
         this.MoveWindow();
+    }
+
+    // The size the player chose. Until they do, one that suits the screen.
+    private float FittingScale()
+    {
+        var screen = ImGui.GetMainViewport().Size;
+        var largest = MathF.Max(Smallest, MathF.Min(screen.X / Art.Size.X, screen.Y / Art.Size.Y));
+        var wanted = this.scale > 0 ? this.scale : this.configuration.WindowScale > 0 ? this.configuration.WindowScale : 0.72f * largest;
+        return Math.Clamp(wanted, Smallest, MathF.Max(largest, 1));
     }
 
     private void DrawPage(bool sync, bool atelier)
@@ -416,6 +444,14 @@ public sealed class MainWindow : Window
         }
 
         ImGui.Separator();
+        if (ImGui.MenuItem("Market board prices from Universalis", string.Empty, this.configuration.MarketPrices))
+        {
+            this.configuration.MarketPrices = !this.configuration.MarketPrices;
+            this.configuration.Save();
+        }
+
+        if (ImGui.IsItemHovered())
+            this.stage.Tooltip("Looks up what pieces cost on the website Universalis.\nIt is told the pieces and your world, not who you are.");
         if (ImGui.MenuItem("Lock position and size", string.Empty, this.configuration.Locked))
         {
             this.configuration.Locked = !this.configuration.Locked;

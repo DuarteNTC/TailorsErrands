@@ -56,12 +56,12 @@ public sealed class Planner
 
         /// <summary>The same for tasks that go together.</summary>
         public string Stop => way == null ? $"open {item}"
-            : way.Kind == WayKind.MarketBoard ? "market"
+            : way.IsMarket ? way.IsSoldOut ? "market, some day" : "market"
             : way.Recipe != 0 ? $"recipe {way.Recipe}"
             : this.IsVisit ? $"visit {this.Place}" : $"{way.Kind} {way.Title}";
 
         /// <summary>What it costs. The materials of a recipe are not in it.</summary>
-        public IEnumerable<Price> Prices => way is { Materials: false } ? way.Prices.Select(price => price with { Count = price.Count * this.Count }) : [];
+        public IEnumerable<Price> Prices => way is { Materials: false } ? way.Prices.Select(price => price.Times(this.Count)) : [];
     }
 
     private Planner(Judge judge) => this.judge = judge;
@@ -172,8 +172,9 @@ public sealed class Planner
         var possible = new List<(Want Want, List<Deed> Choices)>();
         foreach (var want in wants)
         {
-            // Another piece that looks the same has to be easier, not just as easy.
-            var all = want.Items.SelectMany((item, i) => this.judge.Of(item).Select(option => (Deed: new Deed(item, want.Count, option.Way), option.Prospect, Minutes: option.Minutes + (i == 0 || isDye ? 0 : 1)))).ToList();
+            // Another piece that looks the same has to be easier, not just as easy. On the market board it is enough if it is a good deal cheaper.
+            var all = want.Items.SelectMany((item, i) => this.judge.Of(item)
+                .Select(option => (Deed: new Deed(item, want.Count, option.Way), option.Prospect, Minutes: option.Minutes + (i == 0 || isDye ? 0 : option.Way.World != 0 ? 0.25f : 1)))).ToList();
             if (all.Count == 0)
             {
                 lost.Add(new Errand(ErrandKind.Get, Turn.Never, this.judge.Finder.IsGone(want.Items[0]) ? "Nobody can get it any more" : "No known way to get it") { Gains = [new Gain(want.Items[0], want.Count, want.For)] });
@@ -260,7 +261,7 @@ public sealed class Planner
             return keys;
         keys.UnionWith(way.Places.Select(place => place.Zone));
         if (way.Places.Count == 0)
-            keys.Add($"{way.Kind} {way.Title}");
+            keys.Add($"{way.Kind} {way.Title} {way.World}");
         if (!way.Materials)
             keys.UnionWith(way.Prices.Where(price => this.judge.CountOf(price.Item) < price.Count).Select(price => $"pay {price.Item}"));
         return keys;
@@ -346,12 +347,27 @@ public sealed class Planner
         static float MinutesOf(List<Task> stop) => stop.Min(task => task.Minutes + (task.IsDye ? 10_000 : 0));
     }
 
+    /// <param name="said">What is said about everything on the errand already.</param>
+    private string WhereToBuy(Task task, IReadOnlyList<string> said)
+        => string.Join(", ", task.Way!.Notes.Take(1).Except(said).Concat(task.Way.World != 0 && this.judge.Finder.MostOf(task.Item) > 1 ? ["sold in stacks"] : []));
+
     /// <param name="spent">What the errands before cost.</param>
     private Errand Describe(List<Task> stop, Dictionary<uint, uint> spent)
     {
+        var isMarket = stop[0].Way is { IsMarket: true };
+        if (isMarket) // world by world, and where the character is comes first
+            stop = [.. stop.OrderBy(task => task.Way!.World == 0).ThenBy(task => task.Way!.Trouble).ThenBy(task => task.Way!.World)];
         var (way, place, turn) = (stop[0].Way, stop[0].Place, stop[0].Turn);
+        var notes = stop.Skip(1).Aggregate(way?.Notes ?? [], (common, task) => [.. common.Intersect(task.Way?.Notes ?? [])]);
+        if (isMarket && stop.Count > 1)
+            notes = [.. notes.Where(note => note == way!.Notes[0])]; // more about each is on its own page
         var gains = stop.OrderBy(task => task.After.Count).GroupBy(task => task.Item) // a part can be for the look, and another part for something else to get
-            .Select(same => new Gain(same.Key, (uint)same.Sum(task => task.Count), [.. same.SelectMany(task => task.For).Distinct()]) { Prices = Together(same.SelectMany(task => task.Prices)), Chance = same.First().Chance }).ToList();
+            .Select(same => new Gain(same.Key, (uint)same.Sum(task => task.Count), [.. same.SelectMany(task => task.For).Distinct()])
+            {
+                Prices = Together(same.SelectMany(task => task.Prices)),
+                Chance = same.First().Chance,
+                Where = isMarket && stop.Count > 1 ? this.WhereToBuy(same.First(), notes) : string.Empty,
+            }).ToList();
         if (way == null)
             return new Errand(ErrandKind.Open, turn, "Open what you have") { Gains = gains };
 
@@ -361,14 +377,14 @@ public sealed class Planner
             var before = spent.GetValueOrDefault(price.Item);
             var have = this.judge.CountOf(price.Item);
             costs.Add(new Cost(price, have > before ? have - before : 0, stop.Select(task => task.After.GetValueOrDefault(price.Item)?.Item ?? 0).Max()));
-            spent[price.Item] = before + price.Count;
+            spent[price.Item] = (uint)Math.Min(uint.MaxValue, (ulong)before + price.Count);
         }
 
         var needs = stop.SelectMany(task => task.Way!.Needs).Distinct().Where(need => need.Missing.Length > 0 && this.judge.Has(need) != true).ToList();
         if (place != null && this.judge.Has(place.Visit) == false)
             needs.Add(place.Visit);
-        var notes = stop.Skip(1).Aggregate(way.Notes, (common, task) => [.. common.Intersect(task.Way!.Notes)]);
-        return new Errand(ErrandKind.Get, turn, stop[0].IsVisit ? $"Visit {place!.Person}" : way.Kind == WayKind.MarketBoard ? "Look on the market board" : way.Title)
+        var title = stop[0].IsVisit ? $"Visit {place!.Person}" : !isMarket ? way.Title : stop.All(task => task.Way!.World == 0) ? "Look on the market board" : "Buy on the market board";
+        return new Errand(ErrandKind.Get, turn, title)
         {
             Way = way,
             Place = place,
@@ -378,6 +394,6 @@ public sealed class Planner
             Notes = notes.Count == 0 && way.Level > 0 ? [$"Level {way.Level}"] : notes,
         };
 
-        static List<Price> Together(IEnumerable<Price> prices) => [.. prices.GroupBy(price => price.Item, price => price.Count).Select(price => new Price(price.Key, (uint)price.Sum(count => count)))];
+        static List<Price> Together(IEnumerable<Price> prices) => [.. prices.GroupBy(price => price.Item, price => price.Count).Select(price => new Price(price.Key, (uint)Math.Min(uint.MaxValue, price.Sum(count => count))))];
     }
 }

@@ -56,7 +56,7 @@ public sealed record Gain(uint Item, uint Count, IReadOnlyList<LookPiece> For)
     /// <summary>What it costs, all of it together. Empty if it comes with something else.</summary>
     public IReadOnlyList<Price> Prices { get; init; } = [];
 
-    /// <summary>Where the character has it already. Empty for something to get.</summary>
+    /// <summary>Where the character has it already, or on which world to buy it if that is not the same for all. Empty for the rest.</summary>
     public string Where { get; init; } = string.Empty;
 
     /// <summary>For a coffer: how often the piece is in it, in percent.</summary>

@@ -20,11 +20,15 @@ A [Dalamud](https://github.com/goatcorp/Dalamud) plugin for FINAL FANTASY XIV. Y
   they are, and what has to be done first, such as a quest, with a mark for what your character did already. What is easiest for your character comes first.
   Buttons open the game's map, crafting log and Duty Finder at the right place. Where a piece comes in a coffer or is traded for a token, a click on that
   tells how to get it.
+- Shows what a piece costs on the market board right now, with the tax, and since when that price is known. It names your own world, or another one where
+  you save enough for the trip, and says so if nobody in your region sells the piece. The prices are from [Universalis](https://universalis.app), where players share what
+  they see on the market board. If it does not answer, the errands work without them.
 - Plans the errands for a whole look, in the tab next to its pieces: what you can do now, what needs something else first, and what is only there during an
   event, for real money or not at all. The plan goes by your level, gil and currencies, by your quests and duties, and by where you have been.
   - One trip or duty is good for as many pieces as possible, and another piece that looks the same takes the place of one that is harder to get.
   - What has to be traded in comes before the trade, gil and currencies are only spent once, and a trip only for dyes comes last.
-  - The plan changes by itself with what you get. How long something takes is a rough guess, and prices on the market board are not known.
+  - What there is to buy on the market board is one errand, sorted by world, with the sum. A piece that costs little there comes before one that takes many duties.
+  - The plan changes by itself with what you get. How long something takes is a rough guess.
 - Says when you have another piece that looks the same, and lists all that do. **Use it** puts that one into the look instead.
 - **Sync** reads everything again and lists every storage: which ones are up to date, when the others were last read, and what to open. It opens and closes
   the saddlebag by itself. The rest gets its mark when you open it.
@@ -55,10 +59,14 @@ Apart from glamour plates and the saddlebag, the plugin only reads, and opens wi
 
 - `/errands` opens the window
 - `/errands <link>` imports a look
-- Drag the window by its title or its frame, and pull at the lower right corner to change its size. A right click on the frame opens a menu.
+- Drag the window by its title or its frame, and pull at the lower right corner to change its size. A right click on the frame opens a menu with more sizes,
+  a lock for the window and the switch for the market board prices.
 
 The plugin asks Eorzea Collection once for each link you paste, the way a browser does. If the site still turns it away, it asks you to copy the page in your browser. It only reads your clipboard when you press **Paste**, and
 while it waits for that page.
+
+For the prices it asks Universalis when you open a look or a piece, once for everything in it, and remembers the answer for half an hour. It sends the numbers of the
+items and of your world, and nothing about you or your character. To switch that off, right-click the frame and take the mark off **Market board prices from Universalis**.
 
 ## For developers
 
@@ -67,7 +75,7 @@ while it waits for that page.
 
 `dotnet build TailorsErrands.slnx` builds the plugin and needs the .NET 10 SDK. `dotnet run -c Release` in `tools/Checks` tests the reading and
 matching, the ways to get every piece and the errands for whole looks with the files of the installed game, without starting it, and the steps for a glamour
-plate with a stand-in for the game's windows.
+plate with a stand-in for the game's windows. The prices in it are made up, so it asks nobody.
 `dotnet run -c Release -- <output folder> [size]` in `tools/Preview` draws the window to PNG files, with the looks saved in the plugin's settings and made-up belongings,
 tries the clicks that remove pieces from a look, those on its errands, those on the page about a piece and those that make a look in the atelier, and what the mouse does with the character, and reports texts that run into each other. Try a small size too, such as `0.45`. With `none` as the folder it only reports.
 
@@ -79,5 +87,6 @@ tries the clicks that remove pieces from a look, those on its errands, those on 
 - [Ktisis](https://github.com/ktisis-tools/Ktisis) (GPL-3.0): its pose preview showed how to have the game draw a character for a plugin.
 - [Fira Sans Condensed](https://github.com/mozilla/Fira) (OFL-1.1): the letters in the window.
 - [FFXIVClientStructs](https://github.com/aers/FFXIVClientStructs): the layout of the game's memory, including the record of its item search.
+- [Universalis](https://universalis.app): the prices on the market board, by the players who share them.
 - [LuminaSupplemental](https://github.com/Critical-Impact/LuminaSupplemental) (GPL-3.0): what drops where, what the online store sells, names of events and some
   people the game places by script, in `sources.json`. Everything else about getting a piece is read from the game.

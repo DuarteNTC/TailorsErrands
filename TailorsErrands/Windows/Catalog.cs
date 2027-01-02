@@ -29,6 +29,16 @@ public sealed class Catalog(Stage stage, PieceList pieces, LookPictures pictures
     private readonly record struct Card(
         Vector2 From, Vector2 To, Vector2 Photo, float Left, float Right, float Title, float Author, float Count, Vector2 Bar, float BarWidth);
 
+    /// <summary>Has the photos of the first page made, which happens in the background.</summary>
+    public void Prepare(List<Look> looks)
+    {
+        foreach (var look in looks.Take(Cards.Length))
+        {
+            if (pictures.Find(look) is { } path)
+                photos.Find(look, path, stage.PartScale);
+        }
+    }
+
     /// <returns>Whether the player typed something.</returns>
     public bool DrawSearch(List<Look> looks)
     {
