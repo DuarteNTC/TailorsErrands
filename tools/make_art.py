@@ -5,7 +5,7 @@ Cuts the design of the window, design/window.png, into what the plugin draws: pa
     python tools/make_art.py
 
 The design shows the window with six looks, in front of a library. page.png is the window without the library and without everything that changes: texts,
-cards, search box. It also gets a second medal, made of the first one and of the scissors on the page. parts.png has the cards without photo and texts,
+cards, search box. It also gets a second medal, made of the first one and of the scissors on the page, and a small one for the settings. parts.png has the cards without photo and texts,
 the lit up buttons, the marks, the right side of the page for the atelier, and so on. parts.json says for each part where it is in parts.png, its size,
 and where it belongs in the design, or 0, 0 if it has no fixed place.
 All places in here were measured in the design. Colours are in the order of OpenCV: blue, green, red.
@@ -30,6 +30,7 @@ PHOTOS = [(255, 333, 476, 506), (524, 335, 745, 507), (795, 335, 1013, 508), (25
 BARS = [(250, 566, 484, 590), (522, 566, 752, 590), (792, 566, 1022, 590), (252, 878, 484, 902), (524, 878, 754, 902), (794, 878, 1024, 902)]
 MEDAL = 148.5, 298.5, 64  # the one with the hanger: its middle and how far its ink goes
 MEDAL_BELOW, TAG_BELOW = 143, 92  # how far the second medal is below the first, and the tag below its place in the design
+SETTINGS = 148.5, 729, 45  # the small one, between the tag and the knot of the rope
 PINS = [(356, 324.5), (632, 326), (901, 325.5), (362, 610), (634, 611), (906.5, 610.5)]
 INK = np.float32([26, 21, 38])  # around everything
 
@@ -216,6 +217,29 @@ def scissors(x, y, tall):
     return np.clip(cv2.warpAffine(small, np.float32([[times, 0, x - 1093 * times], [0, times, y - 518 * times]]), (W, H), flags=cv2.INTER_LINEAR) * 1.15, 0, 1)
 
 
+def gear(x, y, reach):
+    """A gear as a flat sign, soft like the one with the scissors."""
+    fine = 8
+    x0, y0, side = int(x - reach - 4), int(y - reach - 4), int(2 * reach + 9)
+    yy, xx = np.mgrid[0:side * fine, 0:side * fine].astype(np.float32) / fine + .5 / fine
+    far, angle = np.hypot(xx + x0 - x, yy + y0 - y), np.arctan2(yy + y0 - y, xx + x0 - x)
+    turn = np.abs((angle / (2 * np.pi) * 8) % 1 - .5) * 2 * np.pi / 8 * far  # how far from the middle of the gap between two teeth
+    half = np.pi / 8 * reach
+    tooth = (np.pi / 8 * far - turn) < half * (.62 - .2 * (far / reach))
+    solid = ((far < reach * .76) | ((far < reach) & tooth)) & (far > reach * .32)
+    soft = cv2.resize(blur(solid.astype(np.float32), fine * .7), (side, side), interpolation=cv2.INTER_AREA)
+    sign = np.zeros((H, W), np.float32)
+    sign[y0:y0 + side, x0:x0 + side] = soft
+    return np.clip(sign * 1.1, 0, 1)
+
+
+def with_sign(medal, shape):
+    """Presses a flat sign into a medal without one."""
+    rim = np.clip(blur(shifted(shape, .8, 1.2), .7) - shape, 0, 1)
+    medal = medal * (1 + .7 * rim[..., None])
+    return mix(medal, np.float32([31, 41, 74]) * (1 + .25 * (1 - blur(shape, 2.5)))[..., None], shape * .94)
+
+
 def with_atelier(colours):
     """Hangs a second medal under the one with the hanger, with the scissors on it. The tag with the paw moves down to make room."""
     x, y, radius = MEDAL
@@ -238,11 +262,14 @@ def with_atelier(colours):
     around = 100, 250, 198, 348
     plain = fill(cut(medal, *around), cut(known, *around), 3) + grain(cut(DESIGN, 130, 318, 168, 330), 98, 98, 5)
     medal[around[1]:around[3], around[0]:around[2]] = mix(cut(medal, *around), plain, cut(blur(sign.astype(np.float32), 1), *around))
-    shape = scissors(x, y, 61)
-    rim = np.clip(blur(shifted(shape, .8, 1.2), .7) - shape, 0, 1)
-    medal = medal * (1 + .7 * rim[..., None])
-    medal = mix(medal, np.float32([31, 41, 74]) * (1 + .25 * (1 - blur(shape, 2.5)))[..., None], shape * .94)
-    return mix(result, shifted(medal, 0, MEDAL_BELOW), disc(x, lower, radius))
+    result = mix(result, shifted(with_sign(medal, scissors(x, y, 61)), 0, MEDAL_BELOW), disc(x, lower, radius))
+
+    # The small one is sewn on like a button, so it has nothing but its shade around it.
+    sx, sy, small = SETTINGS
+    times = small / radius
+    less = cv2.warpAffine(blur(medal, .35), np.float32([[times, 0, sx - x * times], [0, times, sy - y * times]]), (W, H), flags=cv2.INTER_AREA)
+    result = result * (1 - np.float32([.27, .25, .16]) * blur(disc(sx + 6, sy + 4, small), 1.8)[..., None])
+    return mix(result, with_sign(less, gear(sx, sy, 22)), disc(sx, sy, small))
 
 
 def page(colours):
@@ -638,14 +665,15 @@ def add_buttons():
 
 
 def add_medals(colours):
-    """Both medals lit up, for the mouse, and in the shade, for the one that is not open."""
+    """The medals lit up, for the mouse. Those that open a part of the book also in the shade, for the one that is not open."""
     x, y, radius = MEDAL
-    for name, below in (('hanger', 0), ('scissors', MEDAL_BELOW)):
+    for name, (x, y, radius) in (('hanger', MEDAL), ('scissors', (x, y + MEDAL_BELOW, radius)), ('settings', SETTINGS)):
         reach = radius + 2
-        a, b, c, d = int(x - reach), int(y + below - reach), int(x + reach) + 1, int(y + below + reach) + 1
-        medal, shape = cut(colours, a, b, c, d), cut(disc(x, y + below, radius), a, b, c, d)
+        a, b, c, d = int(x - reach), int(y - reach), int(x + reach) + 1, int(y + reach) + 1
+        medal, shape = cut(colours, a, b, c, d), cut(disc(x, y, radius), a, b, c, d)
         add(f'{name}-lit', lit(medal), shape, a, b)
-        add(f'{name}-shade', medal * .74, shape, a, b)
+        if name != 'settings':
+            add(f'{name}-shade', medal * .74, shape, a, b)
 
 
 def add_line():

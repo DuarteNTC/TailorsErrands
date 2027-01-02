@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Dalamud.Configuration;
 using TailorsErrands.Automation;
 using TailorsErrands.Looks;
+using TailorsErrands.Windows;
 
 namespace TailorsErrands;
 
@@ -18,8 +19,16 @@ public class Configuration : IPluginConfiguration
     /// <summary>The window can not be moved or resized.</summary>
     public bool Locked { get; set; }
 
-    /// <summary>Size of the window, 1 is as large as the picture of the design. 0 until the player changes it.</summary>
+    public Layout Layout { get; set; }
+
+    /// <summary>Size of the book, 1 is as large as the picture of the design. 0 until the player changes it.</summary>
     public float WindowScale { get; set; }
+
+    /// <summary>The same for the gallery.</summary>
+    public float GalleryScale { get; set; }
+
+    /// <summary>Which of the colours the gallery has.</summary>
+    public int GalleryColours { get; set; }
 
     /// <summary>Whether to look up prices on Universalis.</summary>
     public bool MarketPrices { get; set; } = true;

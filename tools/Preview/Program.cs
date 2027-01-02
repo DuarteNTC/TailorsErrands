@@ -1,4 +1,5 @@
 // Preview <output folder, or none> [size, 1 is as large as the design] [only pictures whose name starts with this, or with one of several with commas in between, or all others with a - in front]
+// Names that start with "g-" are those of the other design, the gallery. They are only drawn when asked for, and not together with others.
 // Draws the window the way ImGui would in the game, with the looks saved in the plugin's settings and made-up belongings.
 // Also reports texts that run into each other or over the edge of a button.
 using System;

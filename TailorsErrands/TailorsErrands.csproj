@@ -2,7 +2,7 @@
 <Project Sdk="Dalamud.NET.Sdk/15.0.0">
   <PropertyGroup>
     <!-- The release tag must match this version: 0.1.0.0 is released with tag v0.1.0.0 -->
-    <Version>0.14.2.0</Version>
+    <Version>0.15.1.0</Version>
 
     <!-- Also for test versions: the loops over the pictures take several times as long without it. -->
     <Optimize>true</Optimize>
@@ -19,9 +19,11 @@ Commands:
     <RepoUrl>https://github.com/DuarteNTC/TailorsErrands</RepoUrl>
     <IconUrl>https://raw.githubusercontent.com/DuarteNTC/TailorsErrands/main/images/icon.png</IconUrl>
     <Tags>utility</Tags>
-    <Changelog>New: the plugin can run errands for you, with a button next to them in the plan. "Buy" goes to a market board, on another world if the best offer is there, buys what you need for no more than you agreed to, and comes back. "Run it" has a duty done until you have everything from it: with the game's characters, alone or with your own party, as you choose. A page shows how it goes, and its Stop button or /errands stop ends it. This needs the plugins MappingTheRealm for the way and AutoDuty for the duties.
+    <Changelog>New: a second design for the window, "Gallery and route". Your looks are large pictures in a gallery, and the errands of a look are a thread on a map, from one place to the next. It does everything the book does, in five colours. The new gear on the left of the book opens the settings, where you change from one design to the other. The gear of the gallery is at the top right. To remove a look there, hold Ctrl and click it. The plugin asks you before it is gone.
 
-Also: what a piece costs on the market board right now, with the tax, on your world or on another one where you save enough for the trip. The errands put everything to buy together, sorted by world and with the sum, and a piece that is cheap there comes before one that takes many duties. The prices are from Universalis, where players share them. The plugin sends it the numbers of the items and of your world, nothing else. To switch that off, right-click the frame of the window.
+The plugin can run errands for you, with a button next to them in the plan. "Buy" goes to a market board, on another world if the best offer is there, buys what you need for no more than you agreed to, and comes back. "Run it" has a duty done until you have everything from it: with the game's characters, alone or with your own party, as you choose. A page shows how it goes, and its Stop button or /errands stop ends it. This needs the plugins MappingTheRealm for the way and AutoDuty for the duties.
+
+Also: what a piece costs on the market board right now, with the tax, on your world or on another one where you save enough for the trip. The errands put everything to buy together, sorted by world and with the sum, and a piece that is cheap there comes before one that takes many duties. The prices are from Universalis, where players share them. The plugin sends it the numbers of the items and of your world, nothing else. To switch that off, open the settings with the gear.
 
 Faster: the window is there as soon as you open it, and the game no longer stutters while the plugin finds out how to get things.
 
@@ -29,7 +31,7 @@ The errands for a whole look are in the tab next to its pieces. They come in the
 
 Find out how to get every piece: a look shows the easiest way for each piece you lack, and a click on the piece lists all of them with the price, the place and what has to be done first: vendors, trades, the market board, recipes, quests, duties, events, the online store and more. Buttons open the map, your crafting log or the Duty Finder at the right place. If you have another piece that looks the same, the look says so, and "Use it" puts that one into it.
 
-The atelier behind the scissors on the left makes looks of your own from every piece and dye in the game, whether you own it or not. Edit an imported look in it, and export your own as text for a friend or line by line for Eorzea Collection. A button puts a look you have on one of your 20 glamour plates, and the game asks you before it saves. The window is a tailor's book now, your looks are its catalog, and an open look shows your character wearing it, to turn, move and look at up close. Hold Ctrl and click a piece to remove it from a look, and put it back from the Removed tab. Sync reads everything you own again and lists which storages are up to date and which ones to open. Fixed: pieces shown as in the armoire that are no longer there. Open your armoire once so the plugin can remember what is in it.</Changelog>
+The atelier behind the scissors on the left makes looks of your own from every piece and dye in the game, whether you own it or not. Edit an imported look in it, and export your own as text for a friend or line by line for Eorzea Collection. A button puts a look you have on one of your 20 glamour plates, and the game asks you before it saves. Your looks are in a catalog, and an open look shows your character wearing it, to turn, move and look at up close. Hold Ctrl and click a piece to remove it from a look, and put it back from the Removed tab. Sync reads everything you own again and lists which storages are up to date and which ones to open. Fixed: pieces shown as in the armoire that are no longer there. Open your armoire once so the plugin can remember what is in it.</Changelog>
   </PropertyGroup>
 
   <ItemGroup>

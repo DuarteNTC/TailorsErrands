@@ -5,11 +5,12 @@ using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using TailorsErrands.Character;
 using TailorsErrands.Looks;
+using TailorsErrands.Pages;
 
 namespace TailorsErrands.Windows;
 
 /// <summary>All saved looks as cards, six on each page.</summary>
-public sealed class Catalog(Stage stage, PieceList pieces, LookPictures pictures, CardPhotos photos)
+public sealed class Catalog(Stage stage, PieceFacts pieces, LookWords words, LookPictures pictures, CardPhotos photos)
 {
     // The cards are drawn by hand in the design, so each has places of its own. Left and right are for the texts, heights are lines the letters stand on.
     private static readonly Card[] Cards =
@@ -22,7 +23,6 @@ public sealed class Catalog(Stage stage, PieceList pieces, LookPictures pictures
         new(new(781, 604), new(1032, 910), new(796, 617), 801, 1015, 844, 874, 877, new(800, 885), 217),
     ];
 
-    private string search = string.Empty;
     private int page;
     private int pages = 1;
 
@@ -43,8 +43,7 @@ public sealed class Catalog(Stage stage, PieceList pieces, LookPictures pictures
     public bool DrawSearch(List<Look> looks)
     {
         stage.Part("search");
-        var hint = looks.Count < 2 ? "Search by name, author or piece" : $"Search your {looks.Count} looks by name, author or piece";
-        return stage.Field("##search", Style.Field, hint, Ink.Search, ref this.search, 100, 292.5f, 291.5f, 1010);
+        return stage.Field("##search", Style.Field, LookWords.Hint(looks.Count), Ink.Search, ref words.Search, 100, 292.5f, 291.5f, 1010);
     }
 
     /// <summary>Arrows to the other pages, at the end of the line with the state of the sync. Only if there are any.</summary>
@@ -54,10 +53,10 @@ public sealed class Catalog(Stage stage, PieceList pieces, LookPictures pictures
         const float End = 1021;
         if (this.pages < 2)
             return End;
-        var words = $"{this.page + 1} / {this.pages}";
-        var width = stage.WidthOf(words, Style.Status);
+        var place = $"{this.page + 1} / {this.pages}";
+        var width = stage.WidthOf(place, Style.Status);
         Arrow("›", End - 26, 1);
-        stage.Write(words, Style.Status, Ink.Dark, End - 30 - width, 242);
+        stage.Write(place, Style.Status, Ink.Dark, End - 30 - width, 242);
         Arrow("‹", End - 60 - width, -1);
         return End - 64 - width;
 
@@ -79,7 +78,7 @@ public sealed class Catalog(Stage stage, PieceList pieces, LookPictures pictures
     /// <returns>The look the player clicked, or null.</returns>
     public Look? Draw(List<Look> looks)
     {
-        var found = looks.Where(this.Matches).ToList();
+        var found = words.Find(looks).ToList();
         this.pages = Math.Max(1, (found.Count + Cards.Length - 1) / Cards.Length);
         this.page = Math.Clamp(this.page - this.Wheel(), 0, this.pages - 1);
         if (found.Count == 0 && looks.Count > 0)
@@ -102,19 +101,11 @@ public sealed class Catalog(Stage stage, PieceList pieces, LookPictures pictures
         return here ? Math.Sign(ImGui.GetIO().MouseWheel) : 0;
     }
 
-    private bool Matches(Look look)
-    {
-        var text = this.search.Trim();
-        return text.Length == 0 || Has(look.Title) || Has(look.Author) || look.Kept().Any(piece => Has(piece.Name) || Has(pieces.Shown(piece).Name));
-
-        bool Has(string where) => where.Contains(text, StringComparison.OrdinalIgnoreCase);
-    }
-
     private bool DrawCard(Look look, int place)
     {
         var card = Cards[place];
         var (clicked, hovered, _) = stage.Area($"card{place}", card.From.X, card.From.Y, card.To.X - card.From.X, card.To.Y - card.From.Y);
-        var title = LookView.TitleOf(look);
+        var title = LookWords.TitleOf(look);
         var (all, have, _) = pieces.Count(look);
 
         // The frame lies on top of the photo and has a hole for it.
@@ -138,7 +129,7 @@ public sealed class Catalog(Stage stage, PieceList pieces, LookPictures pictures
             room -= width + 12;
         }
 
-        var author = LookView.AuthorOf(look);
+        var author = LookWords.AuthorOf(look);
         stage.Write(stage.Fit(author, Style.Author, room), Style.Author, Ink.Soft, card.Left + 1, card.Author);
         if (hovered)
             stage.Tooltip($"{title}{(look.Own ? $"\n{author}" : look.Author.Length > 0 ? $"\nby {author}" : "")}{(pieces.Belongings != null ? $"\nYou have {have} of {all} pieces." : "")}");

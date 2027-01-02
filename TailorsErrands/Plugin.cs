@@ -16,9 +16,11 @@ using Lumina.Excel;
 using Lumina.Excel.Sheets;
 using TailorsErrands.Automation;
 using TailorsErrands.Character;
+using TailorsErrands.Gallery;
 using TailorsErrands.Looks;
 using TailorsErrands.Market;
 using TailorsErrands.Owned;
+using TailorsErrands.Pages;
 using TailorsErrands.Plates;
 using TailorsErrands.Ways;
 using TailorsErrands.Windows;
@@ -61,6 +63,9 @@ public sealed class Plugin : IDalamudPlugin
     private readonly Art art;
     private readonly Lettering lettering;
     private readonly CardPhotos photos;
+    private readonly Lettering galleryLettering;
+    private readonly Shelf shelf;
+    private readonly Portraits portraits;
     private readonly PlateMaker plateMaker;
     private readonly GameAdventurer adventurer;
     private readonly RealmTraveller traveller = new(PluginInterface, Framework, ClientState, DataManager, Log);
@@ -76,21 +81,25 @@ public sealed class Plugin : IDalamudPlugin
         this.preview = new CharacterPreview(Framework, ClientState, ObjectTable, Condition, DataManager, TextureReadback, Log, pictures,
             look => configuration.Looks.Contains(look), configuration.Save);
         this.art = new Art(TextureProvider, Log);
-        this.lettering = new Lettering(PluginInterface.UiBuilder, Log);
+        this.lettering = new Lettering(PluginInterface.UiBuilder, Log, Lettering.Book);
         this.photos = new CardPhotos(TextureProvider, DataManager, Log);
-        var stage = new Stage(this.art, this.lettering);
+        this.galleryLettering = new Lettering(PluginInterface.UiBuilder, Log, Easel.Faces);
+        this.shelf = new Shelf(TextureProvider, Log);
+        this.portraits = new Portraits(TextureProvider, DataManager, pictures, Log);
         this.prices = new MarketPrices(this.universalis.AskAsync, () => PlayerState.IsLoaded ? PlayerState.CurrentWorld.RowId : 0, () => configuration.MarketPrices, () => Environment.TickCount64, line => Log.Information("{Line}", line));
         var book = new WayBook(CreateWayFinder, this.owned, this.prices);
-        var pieces = new PieceList(stage, CreateTags, book);
         var names = new EnglishNames(DataManager);
-        var guidepost = new Guidepost(stage, book, new GameGuide(GameGui));
-        var ways = new WayView(stage, pieces, book, guidepost, names);
+        var guidepost = new Guidepost(book, new GameGuide(GameGui));
         this.plateMaker = CreatePlateMaker(new GamePlateWindow(this.owned));
         this.adventurer = new GameAdventurer(ObjectTable, Condition, PlayerState, PartyList, SigScanner, Log, this.owned);
         this.runner = new Runner(() => Environment.TickCount64, line => Log.Information("{Line}", line), line => ChatGui.Print(line, "Tailor's Errands"));
-        var runs = new RunView(stage, pieces, this.runner, this.CreateCrew(), configuration);
-        this.mainWindow = new MainWindow(configuration, new LookImporter(this.linkReader, CreateMatcher), stage, pieces, new PlateView(stage, pieces, this.plateMaker, this.owned.ArmoireTakes),
-            ways, new ErrandView(stage, pieces, book, guidepost, ways, runs, names), runs, pictures, this.photos, this.preview, this.owned, CreateWardrobe, names);
+        var pieces = new PieceFacts(CreateTags, book);
+        var session = new Session(configuration, new LookImporter(this.linkReader, CreateMatcher), pieces, new ErrandPlan(pieces, book, names), new WayTrail(pieces, book, names),
+            new RunDesk(pieces, this.runner, this.CreateCrew(), configuration), new PlateDesk(pieces, this.plateMaker, this.owned.ArmoireTakes), pictures, this.owned, CreateWardrobe, names);
+        var frame = new WindowFrame(configuration);
+        var figure = new Figure(this.preview);
+        this.mainWindow = new MainWindow(session, frame, new Book(new Stage(this.art, this.lettering), session, frame, book, guidepost, figure, pictures, this.photos),
+            new GalleryDesign(new Easel(this.shelf, this.galleryLettering), this.portraits, session, frame, book, guidepost, figure));
         this.windowSystem.AddWindow(this.mainWindow);
 
         // Subscribe last. If the constructor throws, Dispose is never called and subscriptions would leak.
@@ -126,6 +135,9 @@ public sealed class Plugin : IDalamudPlugin
         this.windowSystem.RemoveAllWindows();
         this.preview.Dispose();
         this.photos.Dispose();
+        this.portraits.Dispose();
+        this.shelf.Dispose();
+        this.galleryLettering.Dispose();
         this.lettering.Dispose();
         this.art.Dispose();
         this.linkReader.Dispose();

@@ -42,12 +42,17 @@ A [Dalamud](https://github.com/goatcorp/Dalamud) plugin for FINAL FANTASY XIV. Y
 - Says when you have another piece that looks the same, and lists all that do. **Use it** puts that one into the look instead.
 - **Sync** reads everything again and lists every storage: which ones are up to date, when the others were last read, and what to open. It opens and closes
   the saddlebag by itself. The rest gets its mark when you open it.
-- Keeps the looks you imported in a catalog, with a search by name, author or piece.
+- Comes in two designs, and the gear in the window changes from one to the other. Both do the same.
+  - **The book** is a tailor's book with the looks as cards.
+  - **Gallery and route** shows the looks as large pictures. The errands for a look are a thread on a map, which goes from one place to the next, and next to it
+    is the list with the buttons. It comes in five colours.
+- Keeps the looks you imported in a catalog, with a search by name, author or piece. To remove one in the gallery, hold Ctrl and click it, or press **Remove look** on
+  its page. It asks you first. In the book, hold Ctrl and click **Remove look** on the page.
 - Shows your own character in a look, drawn by the game itself. Only you see it, and your real character does not change. Slots the look does not name stay
   empty, fashion accessories are not shown, and there is no preview in duties, cutscenes and group pose. The first time also makes the picture for the catalog.
   Drag to turn the character, drag with the right button to move it, and use the wheel to zoom in on what the mouse points at. A right click shows it as a
   whole again.
-- The **atelier**, behind the scissors on the left, makes looks of your own from every piece in the game, whether you have it or not. Choose a place around
+- The **atelier**, behind the scissors on the left of the book and at the top of the gallery, makes looks of your own from every piece in the game, whether you have it or not. Choose a place around
   your character, then a piece and its dyes. Clothes and accessories fit every job as a glamour, only weapons and tools belong to one. You can search by name, and filter by job, by what takes a dye and by what you own. Pieces your character can
   not wear because of its race or sex are left out. Your work is saved in the catalog by itself. **Edit** on an imported look changes a copy of it.
 - **Export** gives a look of your own to others. **Copy as text** makes a text for a friend, who copies it and presses **Paste**. For Eorzea Collection, which
@@ -71,18 +76,19 @@ Everything else only reads. To let a program play for you is against the terms o
 - `/errands` opens the window
 - `/errands <link>` imports a look
 - `/errands stop` ends the errand that the plugin is running for you
-- Drag the window by its title or its frame, and pull at the lower right corner to change its size. A right click on the frame opens a menu with more sizes,
-  a lock for the window and the switch for the market board prices.
+- Drag the window by its title or any free place at its edge, and pull at the lower right corner to change its size.
+- The gear opens the settings: the design, more sizes, a lock for the window and the switch for the market board prices. It is on the left of the book and at the
+  top right of the gallery. A right click next to everything that reacts to the mouse opens them, too. Each design remembers its own size.
 
 The plugin asks Eorzea Collection once for each link you paste, the way a browser does. If the site still turns it away, it asks you to copy the page in your browser. It only reads your clipboard when you press **Paste**, and
 while it waits for that page.
 
 For the prices it asks Universalis when you open a look or a piece, once for everything in it, and remembers the answer for half an hour. It sends the numbers of the
-items and of your world, and nothing about you or your character. To switch that off, right-click the frame and take the mark off **Market board prices from Universalis**.
+items and of your world, and nothing about you or your character. To switch that off, open the settings with the gear and take the mark off **Market board prices from Universalis**.
 
 ## For developers
 
-`python tools/make_art.py` cuts the design of the window, `design/window.png`, into the parts the plugin draws. `python tools/make_data.py` makes
+`python tools/make_art.py` cuts the design of the book, `design/window.png`, into the parts the plugin draws. The gallery in `TailorsErrands/Gallery` has no pictures of its own, it is drawn from shapes in the code. `python tools/make_data.py` makes
 `Data/sources.json`, the list of what the game's own data does not tell about getting things. It needs the lists of LuminaSupplemental, see the top of the file.
 
 `dotnet build TailorsErrands.slnx` builds the plugin and needs the .NET 10 SDK. `dotnet run -c Release` in `tools/Checks` tests the reading and
@@ -91,7 +97,7 @@ plate and for the errands that the plugin runs, it has stand-ins for the game's 
 `dotnet run -c Release -- <output folder> [size] [names]` in `tools/Preview` draws the window to PNG files, with the looks saved in the plugin's settings and made-up belongings.
 It tries the clicks that remove pieces from a look, those on its errands and on one that the plugin runs, those on the page about a piece and those that make a look in the atelier,
 and what the mouse does with the character. It also reports texts that run into each other. Try a small size too, such as `0.45`. With `none` as the folder it only reports, and with
-the beginning of some names, such as `run-,errands-`, it only draws those.
+the beginning of some names, such as `run-,errands-`, it only draws those. The pictures of the gallery start with `g-` and are only made when asked for, such as with `g-home,g-errands`.
 
 ## Credits
 

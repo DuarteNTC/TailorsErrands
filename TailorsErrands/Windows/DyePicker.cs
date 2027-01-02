@@ -1,28 +1,12 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Numerics;
-using Lumina.Excel.Sheets;
-using TailorsErrands.Plates;
+using TailorsErrands.Pages;
 
 namespace TailorsErrands.Windows;
 
 /// <summary>All dyes of the game, next to each other by shade.</summary>
-public sealed class DyePicker(Stage stage)
+public sealed class DyePicker(Stage stage, DyeBox dyes)
 {
     private const float Left = GarmentPicker.Left;
-
-    private readonly Lazy<List<List<Dye>>> shades = new(() => [.. Plugin.DataManager.GetExcelSheet<Stain>().Where(stain => stain.RowId != 0 && stain.Name.ByteLength > 0)
-        .GroupBy(stain => stain.Shade).OrderBy(shade => shade.Key).Select(shade => shade.OrderBy(stain => stain.SubOrder).Select(Read).ToList())]);
-
-    private readonly Dictionary<uint, Dye> known = [];
-
-    /// <param name="Items">The dyes that make this colour.</param>
-    private sealed record Dye(uint Id, string Name, Vector4 Colour, bool Metallic, string Items);
-
-    public Vector4 ColourOf(uint dye) => this.Find(dye).Colour;
-
-    public string NameOf(uint dye) => dye == 0 ? "Undyed" : this.Find(dye).Name;
 
     /// <returns>The dye the player clicked, 0 for none, or null.</returns>
     public uint? Draw(uint current)
@@ -33,9 +17,9 @@ public sealed class DyePicker(Stage stage)
         var x = GarmentPicker.Middle;
         if (stage.SmallButton("No dye", current == 0, ref x, 344))
             clicked = 0;
-        var shown = current == 0 ? null : this.Find(current);
+        var shown = current == 0 ? null : dyes.Find(current);
         var y = GarmentPicker.Top + 4;
-        foreach (var shade in this.shades.Value)
+        foreach (var shade in dyes.Shades)
         {
             for (var i = 0; i < shade.Count; i++)
             {
@@ -68,15 +52,5 @@ public sealed class DyePicker(Stage stage)
         }
 
         return clicked;
-    }
-
-    private static Dye Read(Stain stain) => new(stain.RowId, stain.Name.ToString().Trim(), Ink.Of(stain.Color), stain.IsMetallic,
-        PlatePlan.DyesFor(stain) is [.., var item] ? Plugin.DataManager.GetExcelSheet<Item>().GetRowOrDefault(item)?.Name.ToString() ?? string.Empty : string.Empty);
-
-    private Dye Find(uint id)
-    {
-        if (!this.known.TryGetValue(id, out var dye))
-            this.known[id] = dye = Plugin.DataManager.GetExcelSheet<Stain>().TryGetRow(id, out var stain) ? Read(stain) : new Dye(id, $"Dye {id}", Vector4.One, false, string.Empty);
-        return dye;
     }
 }

@@ -1,11 +1,9 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
-using System.Threading.Tasks;
 using Dalamud.Bindings.ImGui;
 using TailorsErrands.Looks;
-using TailorsErrands.Owned;
+using TailorsErrands.Pages;
 
 namespace TailorsErrands.Windows;
 
@@ -13,23 +11,14 @@ namespace TailorsErrands.Windows;
 /// The atelier: the character with a place for each piece around it, like in the game's window for glamour plates. Next to it is everything in the game that
 /// can be worn there, or the dyes for it.
 /// </summary>
-/// <param name="createWardrobe">Reads everything there is to wear. It takes a moment, so it runs in the background.</param>
-/// <param name="readWorn">What the character wears right now.</param>
-/// <param name="save">Saves the looks, for what is not a change of the pieces.</param>
-public sealed class AtelierView(Stage stage, PieceList pieces, CharacterBox box, Atelier atelier, GarmentPicker garments, DyePicker dyes, Func<Wardrobe> createWardrobe,
-    Func<List<WornPiece>> readWorn, Action save)
+public sealed class AtelierView(Stage stage, AtelierDesk desk, PieceFacts pieces, CharacterBox box)
 {
     private const float Left = GarmentPicker.Left, Right = GarmentPicker.Middle - 14; // of what is in the chosen place. The search is next to it, the list below.
     private const float Side = 46, Step = 62; // of the places around the character
 
-    // In the order of the game.
-    private static readonly Spot[] AtLeft = [Spot.MainHand, Spot.Head, Spot.Body, Spot.Hands, Spot.Legs, Spot.Feet, Spot.Facewear];
-    private static readonly Spot[] AtRight = [Spot.OffHand, Spot.Ears, Spot.Neck, Spot.Wrists, Spot.RightRing, Spot.LeftRing, Spot.FashionAccessory];
-
-    private Task<Wardrobe>? work;
-    private bool failed;
-    private Spot chosen = Spot.Body;
-    private int? channel; // the dye that is being chosen, null while it is the piece
+    private readonly Atelier atelier = desk.Atelier;
+    private readonly GarmentPicker garments = new(stage, pieces, desk.Search);
+    private readonly DyePicker dyes = new(stage, desk.Dyes);
 
     public enum Choice
     {
@@ -45,29 +34,28 @@ public sealed class AtelierView(Stage stage, PieceList pieces, CharacterBox box,
         const float Middle = 283;
         var x = 241f;
         var choice = stage.Button("‹ Catalog", true, ref x, Middle) ? Choice.Back : Choice.Stay;
-        var empty = atelier.Look.Pieces.Count == 0;
+        var empty = desk.IsEmpty;
         if (empty)
         {
-            var known = atelier.Wardrobe != null && pieces.Belongings != null;
+            var known = desk.CanStartWithWorn;
             if (stage.Button("Start with what I wear", false, ref x, Middle, known))
-                atelier.Copy(readWorn());
+                desk.StartWithWorn();
             if (ImGui.IsItemHovered())
                 stage.Tooltip(known ? "Puts on everything your character wears right now, with its dyes." : "Log in to start with what your character wears.");
         }
         else if (stage.Button("New look", false, ref x, Middle))
         {
-            atelier.Begin();
-            this.channel = null;
+            desk.Begin();
             return choice;
         }
 
-        if ((!empty || atelier.CanUndo) && stage.Button("Undo", false, ref x, Middle, atelier.CanUndo))
-            atelier.Undo();
+        if ((!empty || this.atelier.CanUndo) && stage.Button("Undo", false, ref x, Middle, this.atelier.CanUndo))
+            this.atelier.Undo();
         if (empty)
             return choice;
         var right = 1338 - stage.WidthOfButton("Done"); // next to the tag that is pinned on the page
         var before = right - 6 - stage.WidthOfButton("Export");
-        var ownWork = atelier.CopyOf == null;
+        var ownWork = desk.IsOwnWork;
         if (stage.Button("Export", false, ref before, Middle, ownWork))
             choice = Choice.Export;
         if (ImGui.IsItemHovered())
@@ -81,114 +69,97 @@ public sealed class AtelierView(Stage stage, PieceList pieces, CharacterBox box,
 
     public void Draw()
     {
-        this.OpenWardrobe();
+        desk.OpenWardrobe();
         // The places are in front of the character. What comes first gets the mouse, and what comes last is on top.
-        var places = AtLeft.Select((spot, i) => (Spot: spot, X: 261f, Y: 341 + (i * Step), Dyes: 261 + Side + 10))
-            .Concat(AtRight.Select((spot, i) => (Spot: spot, X: 535 - Side, Y: 341 + (i * Step), Dyes: 535 - Side - 10)))
+        var places = AtelierDesk.AtLeft.Select((spot, i) => (Spot: spot, X: 261f, Y: 341 + (i * Step), Dyes: 261 + Side + 10))
+            .Concat(AtelierDesk.AtRight.Select((spot, i) => (Spot: spot, X: 535 - Side, Y: 341 + (i * Step), Dyes: 535 - Side - 10)))
             .Select(place => (place.Spot, place.X, place.Y, place.Dyes, Over: this.React(place.Spot, place.X, place.Y, place.Dyes))).ToList();
-        box.DrawPicture(atelier.Look, true, places.Any(place => place.Over != null));
+        box.DrawPicture(this.atelier.Look, true, places.Any(place => place.Over != null));
         foreach (var place in places)
             this.DrawPlace(place.Spot, place.X, place.Y, place.Dyes, place.Over);
         this.DrawWords();
         this.DrawChosen();
-        if (atelier.Wardrobe is not { } wardrobe)
+        if (this.atelier.Wardrobe is not { } wardrobe)
         {
-            stage.Write(this.failed ? "Could not read the pieces of the game." : "Opening the wardrobe...", Style.Field, Ink.Soft, Left + 4, 452);
+            stage.Write(desk.Failed ? "Could not read the pieces of the game." : "Opening the wardrobe...", Style.Field, Ink.Soft, Left + 4, 452);
             return;
         }
 
-        var worn = atelier.At(this.chosen);
-        if (this.channel is { } at && worn != null)
+        var worn = this.atelier.At(desk.Chosen);
+        if (desk.Channel is { } at && worn != null)
         {
-            if (dyes.Draw(worn.Dyes.ElementAtOrDefault(at)) is { } dye)
-                atelier.Dye(this.chosen, at, dye);
+            if (this.dyes.Draw(worn.Dyes.ElementAtOrDefault(at)) is { } dye)
+                this.atelier.Dye(desk.Chosen, at, dye);
         }
-        else if (garments.Draw(wardrobe, this.chosen, worn) is { } garment)
+        else if (this.garments.Draw(wardrobe, desk.Chosen, worn) is { } garment)
         {
-            atelier.Wear(this.chosen, garment);
+            this.atelier.Wear(desk.Chosen, garment);
         }
     }
-
-    private void OpenWardrobe()
-    {
-        if (atelier.Wardrobe != null || this.failed)
-            return;
-        this.work ??= Task.Run(createWardrobe);
-        if (this.work.IsCompletedSuccessfully)
-            atelier.Wardrobe = this.work.Result;
-        this.failed = this.work.IsFaulted;
-        if (this.failed)
-            Plugin.Log.Error(this.work.Exception!, "Could not read what there is to wear");
-    }
-
-    private static int Channels(LookPiece? piece, Atelier atelier) => piece == null ? 0 : atelier.ChannelsOf(piece);
 
     /// <returns>What the mouse is over: a dye, or -1 for the piece.</returns>
     private int? React(Spot spot, float x, float y, float dots)
     {
         int? over = null;
-        var channels = Channels(atelier.At(spot), atelier);
+        var channels = desk.ChannelsAt(spot);
         for (var i = 0; i < channels; i++)
         {
             var dot = stage.Area($"{spot} dye {i}", dots - 9, y + (i * 19) + 4, 18, 18);
             if (dot.Clicked)
-                (this.chosen, this.channel) = (spot, i);
+                desk.Choose(spot, i);
             if (dot.Hovered)
                 over = i;
         }
 
         var (clicked, hovered, _) = stage.Area($"{spot}", x, y, Side, Side);
         if (clicked && ImGui.GetIO().KeyCtrl)
-            atelier.TakeOff(spot);
+            this.atelier.TakeOff(spot);
         else if (clicked)
-            (this.chosen, this.channel) = (spot, null);
+            desk.Choose(spot);
         return hovered ? -1 : over;
     }
 
     private void DrawPlace(Spot spot, float x, float y, float dots, int? over)
     {
-        var piece = atelier.At(spot);
+        var piece = this.atelier.At(spot);
         if (piece == null)
             stage.Empty(spot, x, y, Side);
         else
             stage.Icon(pieces.Shown(piece).Icon, x, y, Side);
-        if (spot == this.chosen)
+        if (spot == desk.Chosen)
             stage.Frame(x, y, Side, Side, 5);
         if (over < 0)
             stage.Glow(new Vector2(x, y), new Vector2(x + Side, y + Side), 5);
-        for (var i = 0; i < Channels(piece, atelier); i++)
+        for (var i = 0; i < desk.ChannelsAt(spot); i++)
         {
             var dye = piece!.Dyes.ElementAtOrDefault(i);
-            stage.Dot(dots, y + (i * 19) + 13, 6.5f, dye == 0 ? null : dyes.ColourOf(dye));
+            stage.Dot(dots, y + (i * 19) + 13, 6.5f, dye == 0 ? null : desk.Dyes.ColourOf(dye));
             if (over == i)
-                stage.Tooltip($"{dyes.NameOf(dye)}\nClick for another dye");
+                stage.Tooltip($"{desk.Dyes.NameOf(dye)}\nClick for another dye");
         }
 
         if (over < 0)
-            stage.Tooltip(piece == null ? Spots.NameOf(spot) : $"{Spots.NameOf(spot)}: {pieces.Shown(piece).Name}{(pieces.Fits(piece) ? "" : $"\n{PieceList.ForOthers}")}\nCtrl + click to take it off");
+            stage.Tooltip(desk.DescriptionOf(spot));
     }
 
     // The lines on the card: the name of the look, and who can wear it.
     private void DrawWords()
     {
-        var look = atelier.Look;
+        var look = this.atelier.Look;
         var title = look.Title;
         if (stage.Field("##title", Style.Title, "Name your look", Ink.Soft, ref title, 80, CharacterBox.Left, 844, CharacterBox.Right))
-            look.Title = title;
+            desk.Rename(title);
         if (ImGui.IsItemDeactivatedAfterEdit())
-            save();
+            desk.Save();
 
         var room = box.DrawCount(look);
-        var worn = atelier.Wardrobe == null ? [] : look.Kept().Select(piece => atelier.Wardrobe.Find(piece.Kind, piece.Id)).OfType<Garment>().Where(garment => garment.Kind == PieceKind.Gear).ToList();
-        if (worn.Count == 0)
+        if (desk.Who is not var (who, nobody))
         {
             stage.Write("Choose a place, then a piece", Style.Author, Ink.Soft, CharacterBox.Left + 1, 873);
             return;
         }
 
-        var jobs = atelier.Wardrobe!.JobsForGlamour(worn);
-        var who = jobs == 0 ? "No job can hold both weapons" : atelier.Wardrobe.NameOf(jobs);
-        stage.Write(stage.Fit(who, Style.Author, room), Style.Author, jobs == 0 ? Ink.Warning : Ink.Soft, CharacterBox.Left + 1, 873);
+        stage.Write(stage.Fit(who, Style.Author, room), Style.Author, nobody ? Ink.Warning : Ink.Soft, CharacterBox.Left + 1, 873);
         if (stage.Points(CharacterBox.Left, 852, room, 28))
             stage.Tooltip($"{who}\nAs a glamour, clothes and accessories fit every job and level.\nOnly weapons and tools belong to a job.");
     }
@@ -198,14 +169,12 @@ public sealed class AtelierView(Stage stage, PieceList pieces, CharacterBox box,
     {
         const float Icon = 48, Words = Left + Icon + 14, Tabs = 394;
         const string TakeOff = "Take off";
-        var piece = atelier.At(this.chosen);
-        var channels = Channels(piece, atelier);
-        if (this.channel >= channels)
-            this.channel = null;
+        var piece = this.atelier.At(desk.Chosen);
+        var (channels, channel) = (desk.ChannelsAt(desk.Chosen), desk.Channel);
         if (piece == null)
         {
-            stage.Empty(this.chosen, Left + 4, 320, Icon);
-            stage.Write(Spots.NameOf(this.chosen), Style.Status, Ink.Dark, Words, 339);
+            stage.Empty(desk.Chosen, Left + 4, 320, Icon);
+            stage.Write(Spots.NameOf(desk.Chosen), Style.Status, Ink.Dark, Words, 339);
             stage.Write("Nothing here yet", Style.Detail, Ink.Soft, Words, 363);
         }
         else
@@ -215,45 +184,45 @@ public sealed class AtelierView(Stage stage, PieceList pieces, CharacterBox box,
             var x = Right - stage.WidthOfSmallButton(TakeOff);
             var room = x - Words - 8;
             if (stage.SmallButton(TakeOff, false, ref x, 344))
-                atelier.TakeOff(this.chosen);
+                this.atelier.TakeOff(desk.Chosen);
             stage.Write(stage.Fit(name, Style.Status, room), Style.Status, Ink.Dark, Words, 339);
             if (!pieces.Fits(piece))
             {
-                stage.Write(stage.Fit(PieceList.ForOthers, Style.Detail, room), Style.Detail, Ink.Warning, Words, 363);
+                stage.Write(stage.Fit(PieceFacts.ForOthers, Style.Detail, room), Style.Detail, Ink.Warning, Words, 363);
             }
             else if (pieces.Belongings != null)
             {
-                pieces.DrawState(piece.Kind, piece.Id, 0, Words, 363, Words + room, true);
+                stage.State(pieces.StateOf(piece.Kind, piece.Id, 0), Words, 363, Words + room, true);
             }
 
-            if (stage.Points(Left, 318, room + Icon + 16, 54) && atelier.Wardrobe?.Find(piece.Kind, piece.Id) is { } garment)
-                stage.Tooltip(garments.Describe(atelier.Wardrobe, garment));
+            if (stage.Points(Left, 318, room + Icon + 16, 54) && this.atelier.Wardrobe?.Find(piece.Kind, piece.Id) is { } garment)
+                stage.Tooltip(string.Join("\n", desk.Search.Describe(this.atelier.Wardrobe, garment)));
         }
 
         var left = Left;
-        if (stage.SmallButton("Pieces", this.channel == null, ref left, Tabs))
-            this.channel = null;
+        if (stage.SmallButton("Pieces", channel == null, ref left, Tabs))
+            desk.Choose(desk.Chosen);
         const float Around = 61; // what such a button has next to its words
         var colours = Enumerable.Range(0, channels).Select(i => piece!.Dyes.ElementAtOrDefault(i)).ToList();
         var most = float.MaxValue; // for a name
         if (channels > 0)
         {
-            var (widths, free) = (colours.Select(dye => stage.WidthOf(dyes.NameOf(dye), Style.Detail) + Around).ToList(), Right - left);
+            var (widths, free) = (colours.Select(dye => stage.WidthOf(desk.Dyes.NameOf(dye), Style.Detail) + Around).ToList(), Right - left);
             if (widths.Sum() > free) // a short name leaves its room to the long one
                 most = MathF.Max(free / channels, free - (channels > 1 ? widths.Min() : 0)) - Around;
         }
 
         foreach (var (i, dye) in colours.Index())
         {
-            var name = dyes.NameOf(dye);
+            var name = desk.Dyes.NameOf(dye);
             var words = stage.Fit(name, Style.Detail, most);
-            if (stage.SmallButton(words, this.channel == i, ref left, Tabs, $"dye {i}", dye == 0 ? Vector4.Zero : dyes.ColourOf(dye)))
-                this.channel = i;
+            if (stage.SmallButton(words, channel == i, ref left, Tabs, $"dye {i}", dye == 0 ? Vector4.Zero : desk.Dyes.ColourOf(dye)))
+                desk.Choose(desk.Chosen, i);
             if (words != name && ImGui.IsItemHovered())
                 stage.Tooltip(name);
         }
 
-        if (piece is { Kind: PieceKind.Gear } && channels == 0 && atelier.Wardrobe != null)
+        if (piece is { Kind: PieceKind.Gear } && channels == 0 && this.atelier.Wardrobe != null)
             stage.Write("Can not be dyed", Style.Detail, Ink.Soft, left + 8, Tabs + 6);
     }
 }

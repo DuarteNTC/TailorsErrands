@@ -1,6 +1,7 @@
 using System;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using TailorsErrands.Pages;
 
 namespace TailorsErrands.Windows;
 
@@ -60,6 +61,14 @@ internal static class Ink
         ImGui.PopStyleColor(Colours.Length);
         ImGui.PopStyleVar(6);
     }
+
+    public static Vector4 Of(Tone tone) => tone switch
+    {
+        Tone.Good => Good,
+        Tone.Soft => Soft,
+        Tone.Warning => Warning,
+        _ => Dark,
+    };
 
     /// <param name="rgb">0xRRGGBB, the way the sheet Stain has it.</param>
     public static Vector4 Of(uint rgb) => Rgb((int)(rgb >> 16) & 255, (int)(rgb >> 8) & 255, (int)rgb & 255);

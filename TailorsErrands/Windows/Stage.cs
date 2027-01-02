@@ -5,12 +5,9 @@ using System.Text.RegularExpressions;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility.Raii;
 using TailorsErrands.Looks;
+using TailorsErrands.Pages;
 
 namespace TailorsErrands.Windows;
-
-/// <summary>What stands in front of a few words: one of the marks of the design, or else an icon of the game.</summary>
-/// <param name="IsItem">The icon is the picture of an item, not a symbol.</param>
-public readonly record struct Sign(string Mark, uint Icon = 0, bool IsItem = false);
 
 /// <summary>Draws the window. Every place and size is given in pixels of the picture of the design, see <see cref="Art"/>.</summary>
 public sealed partial class Stage(Art art, ILettering lettering)
@@ -192,8 +189,8 @@ public sealed partial class Stage(Art art, ILettering lettering)
     {
         const float Side = 24;
         var top = baseline - 19;
-        if (sign.Mark.Length > 0)
-            this.Part($"{sign.Mark}-small", x - 1, top);
+        if (sign.Mark != Mark.None)
+            this.Part($"{NameOf(sign.Mark)}-small", x - 1, top);
         else if (sign.IsItem)
             this.Icon(sign.Icon, x, top + 1, Side - 2);
         else
@@ -201,14 +198,29 @@ public sealed partial class Stage(Art art, ILettering lettering)
         return this.Write(words, Style.Detail, colour, x + 29, baseline, end);
     }
 
+    /// <param name="cut">There is only room for one line.</param>
+    /// <returns>The next line.</returns>
+    public float State(State state, float x, float baseline, float end, bool cut = false)
+        => this.Signed(state.Sign, cut ? this.Fit(state.Words, Style.Detail, end - x - 30) : state.Words, Ink.Of(state.Tone), x, baseline, end);
+
+    /// <summary>The part that shows a mark.</summary>
+    public static string NameOf(Mark mark) => mark switch
+    {
+        Mark.Good => "mark-good",
+        Mark.Missing => "mark-none",
+        Mark.Old => "mark-old",
+        Mark.Elsewhere => "mark-elsewhere",
+        _ => "mark-wait",
+    };
+
     /// <summary>Where the words of a <see cref="Row"/> start.</summary>
     public const float RowIndent = 50;
 
     /// <summary>A large mark with a title next to it, and perhaps more words below.</summary>
     /// <returns>Where the next one starts.</returns>
-    public float Row(string mark, string title, string detail, float x, float y, float end)
+    public float Row(Mark mark, string title, string detail, float x, float y, float end)
     {
-        this.Part(mark, x + 2, y + 6);
+        this.Part(NameOf(mark), x + 2, y + 6);
         var next = this.Write(title, Style.Title, Ink.Dark, x + RowIndent, y + (detail.Length > 0 ? 22 : 31), end);
         if (detail.Length > 0)
             next = this.Write(detail, Style.Detail, Ink.Soft, x + RowIndent, next - 2, end);
@@ -497,6 +509,6 @@ public sealed partial class Stage(Art art, ILettering lettering)
     {
         var covered = Lettering.Covers(text);
         size = Lettering.Of(style).Size * this.Scale * (covered ? Lettering.Line : 1.45f);
-        return covered ? lettering.Push(style) : null;
+        return covered ? lettering.Push((int)style) : null;
     }
 }

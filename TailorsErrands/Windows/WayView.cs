@@ -6,119 +6,79 @@ using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility.Raii;
 using TailorsErrands.Looks;
 using TailorsErrands.Owned;
+using TailorsErrands.Pages;
 using TailorsErrands.Ways;
 
 namespace TailorsErrands.Windows;
 
 /// <summary>Every way to get a piece of a look, and other pieces that look the same. Takes the place of the pieces next to the card.</summary>
-public sealed class WayView(Stage stage, PieceList pieces, WayBook book, Guidepost guidepost, EnglishNames names)
+public sealed class WayView(Stage stage, WayTrail trail, PieceFacts pieces, WayBook book, Guidepost guidepost, NeedView needs)
 {
     private const float Left = 578, Right = 1040, Top = 384, Bottom = 910;
     private const float Side = 40, Indent = 56; // of an icon, and of the words next to it
     private const string Use = "Use it";
 
-    private readonly List<uint> trail = []; // items the player went on to from the piece, such as the coffer it comes in
-    private Look? open;
-    private LookPiece? piece;
-
-    // Pieces that look the same, those the player has first.
-    private List<uint> alike = [];
-    private (uint Item, int Dyes, Belongings? With, bool Ready) alikeFor;
-
     // What the player clicked in this frame, 0 for nothing.
     private uint next;
     private uint chosen;
 
-    public bool IsOpen(Look look) => this.open == look && look.Kept().Contains(this.piece);
-
-    /// <param name="item">Something else to start with, such as the coffer the piece comes in. The way back leads to the piece.</param>
-    public void Open(Look look, LookPiece piece, uint item = 0)
-    {
-        (this.open, this.piece) = (look, piece);
-        this.trail.Clear();
-        if (item != 0 && item != pieces.ItemOf(piece.Kind, piece.Id))
-            this.trail.Add(item);
-        var ways = book.Of(pieces.ItemOf(piece.Kind, piece.Id)).Select(option => $"{option.Way.Short} ({option.Reach})");
-        Plugin.Log.Information("How to get {Piece}: {Ways}", piece.Name, string.Join("; ", ways));
-    }
-
     /// <summary>The line above the page.</summary>
     public void DrawHeading(float x, float middle)
     {
-        var first = this.trail.Count == 0;
-        if (stage.Button(first ? "‹ Look" : "‹ Back", true, ref x, middle))
-        {
-            if (first)
-                this.open = null;
-            else
-                this.trail.RemoveAt(this.trail.Count - 1);
-        }
-
+        if (stage.Button(trail.IsPiece ? "‹ Look" : "‹ Back", true, ref x, middle))
+            trail.Back();
         stage.Write("How to get it", Style.Title, Ink.Dark, x + 10, middle + 7);
     }
 
     /// <returns>Whether the player put another piece into the look.</returns>
     public bool Draw()
     {
-        var piece = this.piece!;
-        var first = pieces.ItemOf(piece.Kind, piece.Id);
-        var item = this.trail.Count > 0 ? this.trail[^1] : first;
         this.next = this.chosen = 0;
-        this.FindAlike(piece);
-        this.DrawSubject(piece, item);
-        stage.List($"ways {item}", Left, Top, Right - Left, Bottom - Top, (x, y, end) => this.DrawWays(piece, item, x, y + 4, end));
+        this.DrawSubject();
+        stage.List($"ways {trail.Item}", Left, Top, Right - Left, Bottom - Top, (x, y, end) => this.DrawWays(trail.Item, x, y + 4, end));
         if (this.next != 0)
-            this.trail.Add(this.next);
+            trail.GoOn(this.next);
         if (this.chosen == 0)
             return false;
-        (piece.Id, piece.Name) = (this.chosen, names.Of(PieceKind.Gear, this.chosen));
-        this.open = null; // back to the look, where it is now
+        trail.Use(this.chosen);
         return true;
     }
 
     // The piece, or what the player went on to.
-    private void DrawSubject(LookPiece piece, uint item)
+    private void DrawSubject()
     {
         const float Icon = 48, Words = Left + Icon + 18;
-        var isPiece = this.trail.Count == 0;
-        var (name, icon) = isPiece ? pieces.Shown(piece) : pieces.Shown(PieceKind.Gear, item);
+        var (name, icon) = trail.Shown;
         var end = Right - 6;
-        if (this.alike.Contains(item))
-            end = this.DrawUse(item, true, end, 346) - 8;
+        if (trail.Alike.Contains(trail.Item))
+            end = this.DrawUse(trail.Item, true, end, 346) - 8;
         stage.Icon(icon, Left + 4, 322, Icon);
         stage.Write(stage.Fit(name, Style.Status, end - Words), Style.Status, Ink.Dark, Words, 341);
-        if ((isPiece ? pieces.Find(piece) : pieces.Find(PieceKind.Gear, item)) is { } known)
+        if (trail.State is { } known)
         {
-            var where = known.Having == Having.Missing ? "You do not have it" : known.Where;
-            var words = stage.Fit(where, Style.Detail, end - Words - 30);
-            stage.Signed(PieceList.MarkOf(known.Having), words, PieceList.ColourOf(known.Having), Words, 365, end);
-            if (words != where && stage.Points(Words, 346, end - Words, 26))
-                stage.Tooltip(where);
+            stage.State(known, Words, 365, end, true);
+            if (stage.Fit(known.Words, Style.Detail, end - Words - 30) != known.Words && stage.Points(Words, 346, end - Words, 26))
+                stage.Tooltip(known.Words);
         }
 
         stage.Wide("line", Left + 2, 376, Right - Left - 8, 30);
     }
 
-    private float DrawWays(LookPiece piece, uint item, float x, float y, float end)
+    private float DrawWays(uint item, float x, float y, float end)
     {
         if (book.Finder is not { } finder)
             return stage.Write(book.Failed ? "Could not read how to get things. The game may have been updated." : "Looking it up...", Style.Field, Ink.Soft, x + 4, y + 26, end);
 
         // A piece the player already has is easier than any way.
-        var isPiece = this.trail.Count == 0;
-        var ownsLike = isPiece && pieces.OwnedLike(piece) != 0 && pieces.Find(piece) is { Having: Having.Missing };
-        if (ownsLike)
+        if (trail.OwnsLike)
         {
-            y = this.DrawAlike(piece, x, y, end) + 8;
+            y = this.DrawAlike(x, y, end) + 8;
             stage.Write("Or get this one", Style.Title, Ink.Dark, x + 4, y + 26);
             y += 36;
         }
 
-        if (isPiece && piece.Kind != PieceKind.Gear && item != 0 && pieces.Shown(PieceKind.Gear, item).Name is var unlock && !unlock.Equals(pieces.Shown(piece).Name, StringComparison.OrdinalIgnoreCase))
-            y = stage.Write($"You unlock it with the item \"{unlock}\".", Style.Detail, Ink.Soft, x + 4, y + 22, end) - 12;
-
-        if (!isPiece && finder.About(item) is { Length: > 0 } about)
-            y = stage.Write($"\"{about}\"", Style.Detail, Ink.Soft, x + 4, y + 22, end) - 12;
+        if (trail.About is { Length: > 0 } about)
+            y = stage.Write(about, Style.Detail, Ink.Soft, x + 4, y + 22, end) - 12;
 
         var options = book.Of(item);
         if (options.Count == 0)
@@ -135,7 +95,7 @@ public sealed class WayView(Stage stage, PieceList pieces, WayBook book, Guidepo
             y = this.DrawOption(finder, options[i], x, y, end);
         }
 
-        return isPiece && !ownsLike && this.alike.Count > 0 ? this.DrawAlike(piece, x, y + 8, end) : y;
+        return trail is { IsPiece: true, OwnsLike: false, Alike.Count: > 0 } ? this.DrawAlike(x, y + 8, end) : y;
     }
 
     /// <returns>Where the next one starts.</returns>
@@ -169,22 +129,21 @@ public sealed class WayView(Stage stage, PieceList pieces, WayBook book, Guidepo
         if (place != null)
             baseline = this.DrawPlace(place, way.Places, left, baseline, EndAt(baseline));
         foreach (var need in way.Needs)
-            baseline = guidepost.DrawNeed(need, left, baseline, end);
+            baseline = needs.Draw(need, left, baseline, end);
         if (reach != Reach.Closed && place != null && book.Has(place.Visit) == false)
-            baseline = guidepost.DrawNeed(place.Visit, left, baseline, end);
-        if (reach != Reach.Closed && book.Judge.QuestsTo(way.Quest) is { Left: > 1 } line)
-            baseline = guidepost.DrawQuests(line, string.Empty, left - 29, baseline, end);
-        if (reach == Reach.Locked && option.Others.Count > 0)
-            baseline = this.DrawOthers(way, option.Others, left, baseline, end);
+            baseline = needs.Draw(place.Visit, left, baseline, end);
+        if (reach != Reach.Closed)
+            baseline = needs.DrawQuests(way, left, baseline, end);
+        baseline = this.DrawOthers(WayTrail.InsteadOf(option), left, baseline, end);
 
         // How to get what it comes in. A click tells more about it.
         if (way.Container != 0)
         {
             if (pieces.Find(PieceKind.Gear, way.Container) is { Having: > Having.Missing } known)
-                baseline = stage.Signed(PieceList.MarkOf(Having.WithYou), $"You have it: {char.ToLowerInvariant(known.Where[0])}{known.Where[1..]}", Ink.Dark, left, baseline, end);
+                baseline = stage.Signed(PieceFacts.MarkOf(Having.WithYou), $"You have it: {char.ToLowerInvariant(known.Where[0])}{known.Where[1..]}", Ink.Dark, left, baseline, end);
             var inner = book.Inside(way);
             foreach (var one in inner.Take(inner.Count > 4 ? 3 : 4))
-                baseline = stage.Signed(PieceList.SignOf(one.Way), one.Reach == Reach.Closed ? book.Judge.ClosedBy(one.Way) : book.InShort(one), one.Reach == Reach.Open ? Ink.Dark : Ink.Soft, left, baseline, end);
+                baseline = stage.Signed(PieceFacts.SignOf(one.Way), one.Reach == Reach.Closed ? book.Judge.ClosedBy(one.Way) : book.InShort(one), one.Reach == Reach.Open ? Ink.Dark : Ink.Soft, left, baseline, end);
             if (inner.Count > 4)
                 baseline = stage.Write($"and {inner.Count - 3} more ways", Style.Detail, Ink.Soft, left + 29, baseline, end);
         }
@@ -205,7 +164,7 @@ public sealed class WayView(Stage stage, PieceList pieces, WayBook book, Guidepo
             // Some prices have to be earned first.
             var canGoOn = !finder.IsCurrency(price.Item);
             var words = finder.InWords(price) + (canGoOn ? " ›" : string.Empty);
-            var after = stage.Signed(new Sign(string.Empty, pieces.Shown(PieceKind.Gear, price.Item).Icon, true), words, Ink.Dark, left, baseline + 2, end);
+            var after = stage.Signed(new Sign(Mark.None, pieces.Shown(PieceKind.Gear, price.Item).Icon, true), words, Ink.Dark, left, baseline + 2, end);
             if (canGoOn)
                 this.GoOn(price.Item, left - 4, baseline - 19, MathF.Min(end - left + 4, stage.WidthOf(words, Style.Detail) + 40), after - baseline + 2);
             baseline = after + 3;
@@ -241,9 +200,8 @@ public sealed class WayView(Stage stage, PieceList pieces, WayBook book, Guidepo
     }
 
     // The same for somebody who did something else instead.
-    private float DrawOthers(Way way, IReadOnlyList<Way> others, float left, float baseline, float end)
+    private float DrawOthers(List<string> instead, float left, float baseline, float end)
     {
-        var instead = others.Select(other => string.Join(", ", other.Needs.Except(way.Needs).Select(need => need.Missing))).Where(words => words.Length > 0).Distinct().ToList();
         if (instead.Count == 0)
             return baseline;
         var after = stage.Write(instead.Count == 1 ? $"Or: {instead[0]}" : $"Or one of {instead.Count} other conditions", Style.Detail, Ink.Soft, left + 29, baseline, end);
@@ -252,13 +210,12 @@ public sealed class WayView(Stage stage, PieceList pieces, WayBook book, Guidepo
         return after;
     }
 
-    private float DrawAlike(LookPiece piece, float x, float y, float end)
+    private float DrawAlike(float x, float y, float end)
     {
         const int Most = 20;
         stage.Write("Looks the same", Style.Title, Ink.Dark, x + 4, y + 26);
         y += 36;
-        var dyes = PieceList.DyesOf(piece);
-        foreach (var (i, other) in this.alike.Take(Most).Index())
+        foreach (var (i, other) in trail.Alike.Take(Most).Index())
         {
             using var id = ImRaii.PushId((int)other);
             if (i > 0)
@@ -271,16 +228,15 @@ public sealed class WayView(Stage stage, PieceList pieces, WayBook book, Guidepo
             stage.Write(stage.Fit(name, Style.Status, right - left), Style.Status, Ink.Dark, left, y + 22);
             var baseline = y + 46;
             if (pieces.Belongings != null)
-                baseline = pieces.DrawState(PieceKind.Gear, other, 0, left, baseline, right);
-            var channels = PieceList.ChannelsOf(other);
-            if (channels < dyes)
-                baseline = stage.Write(channels == 0 ? "Can not be dyed" : "Takes only one dye", Style.Detail, Ink.Warning, left, baseline, end);
+                baseline = stage.State(pieces.StateOf(PieceKind.Gear, other, 0), left, baseline, right);
+            if (trail.LackOf(other) is { Length: > 0 } lack)
+                baseline = stage.Write(lack, Style.Detail, Ink.Warning, left, baseline, end);
             var bottom = MathF.Max(baseline - 6, y + Side + 14);
             this.GoOn(other, x, y, end - x, bottom - y - 2);
             y = bottom;
         }
 
-        return this.alike.Count > Most ? stage.Write($"And {this.alike.Count - Most} more.", Style.Detail, Ink.Soft, x + 4, y + 22, end) - 8 : y;
+        return trail.Alike.Count > Most ? stage.Write($"And {trail.Alike.Count - Most} more.", Style.Detail, Ink.Soft, x + 4, y + 22, end) - 8 : y;
     }
 
     /// <returns>Where the button starts.</returns>
@@ -306,21 +262,4 @@ public sealed class WayView(Stage stage, PieceList pieces, WayBook book, Guidepo
     }
 
     private void DrawLine(float x, float y, float end) => stage.Wide("line", x + 2, y - 6, end - x - 2, 30);
-
-    // Sorting them takes the ways to all of them, so it is not done in every frame.
-    private void FindAlike(LookPiece piece)
-    {
-        var dyes = PieceList.DyesOf(piece);
-        var wanted = (piece.Kind == PieceKind.Gear ? piece.Id : 0, dyes, pieces.Belongings, book.Finder != null);
-        if (this.alikeFor == wanted)
-            return;
-        this.alikeFor = wanted;
-        this.alike = book.Finder == null || wanted.Item1 == 0 ? [] :
-        [
-            .. book.Finder.LikeIt(piece.Id).Where(pieces.Fits)
-                .OrderByDescending(other => PieceList.ChannelsOf(other) >= dyes)
-                .ThenByDescending(other => pieces.Find(PieceKind.Gear, other)?.Having ?? Having.Missing)
-                .ThenBy(other => book.Of(other) is [var best, ..] ? (best.Prospect, best.Minutes) : ((Prospect)int.MaxValue, 0)),
-        ];
-    }
 }

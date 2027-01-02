@@ -57,6 +57,8 @@ internal static unsafe class Renderer
 
         void Triangle(ImDrawVert a, ImDrawVert b, ImDrawVert c, Vector4 clip, byte* texture, int tw, int th)
         {
+            // Like a graphics card: corners on a fine grid and exact sums, so an edge never misses a pixel here and there.
+            (a.Pos, b.Pos, c.Pos) = (Snap(a.Pos), Snap(b.Pos), Snap(c.Pos));
             var area = Cross(a.Pos, b.Pos, c.Pos);
             if (area == 0)
                 return;
@@ -79,7 +81,7 @@ internal static unsafe class Renderer
                 for (var x = x0; x < x1; x++)
                 {
                     var p = new Vector2(x + .5f, y + .5f);
-                    float wa = Cross(b.Pos, c.Pos, p) / area, wb = Cross(c.Pos, a.Pos, p) / area, wc = 1 - wa - wb;
+                    float wa = (float)(Cross(b.Pos, c.Pos, p) / area), wb = (float)(Cross(c.Pos, a.Pos, p) / area), wc = (float)(Cross(a.Pos, b.Pos, p) / area);
                     if (!Inside(wa, b.Pos, c.Pos) || !Inside(wb, c.Pos, a.Pos) || !Inside(wc, a.Pos, b.Pos))
                         continue;
                     var uv = (a.Uv * wa) + (b.Uv * wb) + (c.Uv * wc);
@@ -113,7 +115,8 @@ internal static unsafe class Renderer
             return (((A(ix, iy) * (1 - fx)) + (A(jx, iy) * fx)) * (1 - fy)) + (((A(ix, jy) * (1 - fx)) + (A(jx, jy) * fx)) * fy);
         }
 
-        static float Cross(Vector2 a, Vector2 b, Vector2 c) => ((b.X - a.X) * (c.Y - a.Y)) - ((b.Y - a.Y) * (c.X - a.X));
+        static double Cross(Vector2 a, Vector2 b, Vector2 c) => (((double)b.X - a.X) * ((double)c.Y - a.Y)) - (((double)b.Y - a.Y) * ((double)c.X - a.X));
+        static Vector2 Snap(Vector2 place) => new(MathF.Round(place.X * 256) / 256, MathF.Round(place.Y * 256) / 256);
         static Vector4 Rgba(uint c) => new Vector4(c & 255, c >> 8 & 255, c >> 16 & 255, c >> 24) / 255;
     }
 

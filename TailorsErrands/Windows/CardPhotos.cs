@@ -117,7 +117,7 @@ public sealed class CardPhotos(ITextureProvider textures, IDataManager data, IPl
     }
 
     // The first line with something in the middle. If that is a weapon on the back which goes over the top, the head is where it usually is.
-    private static int HeadOf(Pixels picture)
+    internal static int HeadOf(Pixels picture)
     {
         for (var y = 0; y < picture.Height; y++)
         {
@@ -131,7 +131,7 @@ public sealed class CardPhotos(ITextureProvider textures, IDataManager data, IPl
         return 0;
     }
 
-    private static (byte[] Grey, int Width, int Height)? ReadBackground(IDataManager data)
+    internal static (byte[] Grey, int Width, int Height)? ReadBackground(IDataManager data)
     {
         if (data.GetFile<TexFile>(GameBackground) is not { } file)
             return null;

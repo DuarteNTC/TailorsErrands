@@ -23,8 +23,10 @@ using Lumina.Excel;
 using TailorsErrands;
 using TailorsErrands.Automation;
 using TailorsErrands.Character;
+using TailorsErrands.Gallery;
 using TailorsErrands.Looks;
 using TailorsErrands.Owned;
+using TailorsErrands.Pages;
 using TailorsErrands.Plates;
 using TailorsErrands.Ways;
 using TailorsErrands.Windows;
@@ -74,8 +76,8 @@ internal sealed class Sheets(GameData game) : IDataManager
     public bool FileExists(string path) => game.FileExists(path);
 }
 
-/// <summary>The letters of the design in one size.</summary>
-internal sealed unsafe class Letters(float scale) : ILettering
+/// <summary>The letters of a design in one size.</summary>
+internal sealed unsafe class Letters(float scale, IReadOnlyList<Face> faces) : ILettering
 {
     private static readonly GCHandle Ranges = GCHandle.Alloc(Lettering.Ranges, GCHandleType.Pinned);
 
@@ -84,10 +86,10 @@ internal sealed unsafe class Letters(float scale) : ILettering
         .GetType("Dalamud.Interface.ManagedFontAtlas.Internals.TrueTypeUtils")!.GetMethod("ExtractHorizontalPairAdjustments")!.CreateDelegate<Func<ImFontConfigPtr, IEnumerable<(char, char, float)>>>();
 
     // The way Dalamud does it, so a text takes as much room as in the game.
-    private readonly ImFontPtr[] fonts = Enum.GetValues<Style>().Select(style =>
+    private readonly ImFontPtr[] fonts = faces.Select(face =>
     {
-        using var stream = typeof(Lettering).Assembly.GetManifestResourceStream(Lettering.Of(style).File)!;
-        var config = Lettering.Config(style, scale).Raw;
+        using var stream = typeof(Lettering).Assembly.GetManifestResourceStream(face.File)!;
+        var config = Lettering.Config(face, scale).Raw;
         config.FontData = ImGui.MemAlloc((nuint)stream.Length); // ImGui gives it back
         config.FontDataSize = (int)stream.Length;
         config.GlyphRanges = (ushort*)Ranges.AddrOfPinnedObject();
@@ -100,9 +102,9 @@ internal sealed unsafe class Letters(float scale) : ILettering
 
     public bool Want(float wanted) => true;
 
-    public IDisposable Push(Style style)
+    public IDisposable Push(int face)
     {
-        ImGui.PushFont(this.fonts[(int)style]);
+        ImGui.PushFont(this.fonts[face]);
         return new Pushed();
     }
 
@@ -146,7 +148,9 @@ internal static unsafe class Preview
         var scale = args.Length > 1 ? float.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture) : 1;
         string[] starts = args.Length > 2 ? args[2].TrimStart('-').Split(',') : [string.Empty];
         var others = args.Length > 2 && args[2].StartsWith('-');
-        int width = (int)MathF.Ceiling(Art.Size.X * scale), height = (int)MathF.Ceiling(Art.Size.Y * scale);
+        var inGallery = starts.All(start => start.StartsWith("g-", StringComparison.Ordinal)) && !others; // the scenes of the other design
+        var (design, corner) = inGallery ? (Easel.Size, Vector2.Zero) : (Art.Size, Art.Corner);
+        int width = (int)MathF.Ceiling(design.X * scale), height = (int)MathF.Ceiling(design.Y * scale);
         var draws = args[0] != "none";
         if (draws)
             Directory.CreateDirectory(args[0]);
@@ -167,7 +171,8 @@ internal static unsafe class Preview
         ushort[] letters = [0x20, 0xFF, 0x2010, 0x2044, 0x3040, 0x30FF, 0x4E00, 0x9FFF, 0];
         var pin = GCHandle.Alloc(letters, GCHandleType.Pinned); // ImGui reads the range when it builds
         io.Fonts.AddFontFromFileTTF(Path.Combine(fonts, "NotoSansCJKjp-Medium.otf"), 17, null, (ushort*)pin.AddrOfPinnedObject());
-        var lettering = new Letters(scale);
+        var lettering = new Letters(scale, Lettering.Book);
+        var galleryLettering = new Letters(scale, Easel.Faces);
         io.Fonts.Build();
         var textures = Enumerable.Range(0, io.Fonts.Textures.Size).Select(i => Renderer.Atlas(io.Fonts, i)).ToList();
         var overlaps = new Overlaps(io.Fonts);
@@ -197,7 +202,9 @@ internal static unsafe class Preview
 
         var saved = File.ReadAllText(Path.Combine(launcher, "pluginConfigs", "TailorsErrands.json"));
         var configuration = Newtonsoft.Json.JsonConvert.DeserializeObject<Configuration>(saved)!;
-        configuration.WindowScale = scale;
+        configuration.Layout = inGallery ? Layout.Gallery : Layout.Book;
+        configuration.WindowScale = configuration.GalleryScale = scale;
+        configuration.GalleryColours = 0;
 
         // What the clicks below try needs a look with many pieces first, wherever the player has it by now.
         configuration.Looks.Sort((a, b) => (GearIn(b), b.Added).CompareTo((GearIn(a), a.Added)));
@@ -247,11 +254,11 @@ internal static unsafe class Preview
         });
         var market = new PretendMarket { Knows = Priced };
         var book = new WayBook(createFinder, player, market);
-        var pieces = new PieceList(stage, create, book);
+        var pieces = new PieceFacts(create, book);
         var names = new EnglishNames(data);
         var shown = string.Empty; // the last window of the game that was asked for
-        var guidepost = new Guidepost(stage, book, Fake.Of<IGuide>((method, given) => shown = $"{method.Name} {given[0]}"));
-        var ways = new WayView(stage, pieces, book, guidepost, names);
+        var guidepost = new Guidepost(book, Fake.Of<IGuide>((method, given) => shown = $"{method.Name} {given[0]}"));
+        var ways = new WayTrail(pieces, book, names);
         var me = new PretendAdventurer();
         var board = new PretendBoard(me);
         var traveller = new PretendTraveller(me, board);
@@ -259,21 +266,55 @@ internal static unsafe class Preview
         var moment = 0L;
         var runner = new Runner(() => moment, _ => { }, _ => { });
         var crew = new Crew(me, traveller, board, helper, market, duty => DutyFacts.Read(game, duty), world => data.GetExcelSheet<Lumina.Excel.Sheets.World>().GetRow(world).Name.ToString(), _ => { }, _ => { });
-        var runs = new RunView(stage, pieces, runner, crew, configuration);
-        var errands = new ErrandView(stage, pieces, book, guidepost, ways, runs, names);
+        var runs = new RunDesk(pieces, runner, crew, configuration);
         var createMatcher = typeof(Plugin).GetMethod("CreateMatcher", BindingFlags.NonPublic | BindingFlags.Static)!.CreateDelegate<Func<LookMatcher>>();
         var importer = new LookImporter(new LinkReader(), createMatcher);
         var pretend = new PretendPlates();
         var maker = Plugin.CreatePlateMaker(pretend);
-        var plates = new PlateView(stage, pieces, maker, item => item % 2 == 0);
+        var plates = new PlateDesk(pieces, maker, item => item % 2 == 0);
         var createWardrobe = typeof(Plugin).GetMethod("CreateWardrobe", BindingFlags.NonPublic | BindingFlags.Static)!.CreateDelegate<Func<Wardrobe>>();
-        var window = new MainWindow(configuration, importer, stage, pieces, plates, ways, errands, runs, pictures, photos, preview, player, createWardrobe, names);
+        var session = new Session(configuration, importer, pieces, new ErrandPlan(pieces, book, names), ways, runs, plates, pictures, player, createWardrobe, names);
+        var frame = new WindowFrame(configuration);
+        var figure = new Figure(preview);
+        var bound = new Book(stage, session, frame, book, guidepost, figure, pictures, photos);
+        var shelf = new Shelf(textureProvider, log);
+        var portraits = new Portraits(textureProvider, data, pictures, log);
+        var easel = new Easel(shelf, galleryLettering);
+        var places = new Places(easel);
+        bound.Seen = places.See;
+        var window = new MainWindow(session, frame, bound, new GalleryDesign(easel, portraits, session, frame, book, guidepost, figure));
         window.OnOpen();
-        ((Task)typeof(PieceList).GetField("tags", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(pieces)!).Wait();
+        ((Task)typeof(PieceFacts).GetField("tags", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(pieces)!).Wait();
         while (book.Finder == null && !book.Failed)
             Thread.Sleep(10);
 
         var looks = configuration.Looks.ToList();
+        if (inGallery)
+        {
+            new GalleryScenes
+            {
+                Places = places, Session = session, Configuration = configuration, Looks = looks, Book = book, Names = names, Data = data, Market = market, Importer = importer, Frame = frame,
+                Runner = runner, Me = me, Board = board, Traveller = traveller, Helper = helper, Plates = pretend, Maker = maker, Having = having, Worn = worn, Camera = camera,
+                Shot = Shot, Click = Click, Draw = Frame, Type = Type, Point = Point, Sources = Sources, IsWanted = IsWanted,
+                Know = (things, can, high, money) => (now, has, level, gil) = (things, can ?? Pretend, high, money),
+                Wear = look => character = look != null && pictures.Find(look) is { } photo ? (Load(photo).Handle, Vector2.One) : null,
+                Hinder = words => problem = words,
+                BeSomebody = who => wearer = who,
+                Pass = times =>
+                {
+                    for (var i = 0; i < times; i++, moment += 100)
+                    {
+                        helper.Tick();
+                        runner.Update();
+                    }
+                },
+                Asked = () => shown,
+                Saves = () => saves,
+            }.Run();
+            return;
+        }
+
+        TrySettings();
         Shot("catalog", -1);
         Shot("hover-card", -1, new Vector2(640, 450));
         Shot("hover-paste", -1, new Vector2(1160, 110));
@@ -305,16 +346,16 @@ internal static unsafe class Preview
         configuration.Looks.Insert(1, new Look { Title = "雪の国の仕立て屋", Author = "お針子さん", Pieces = looks[1].Pieces, Picture = looks[0].Picture });
         configuration.Looks.Insert(2, new Look { Pieces = looks[2].Pieces.Take(1).ToList() });
         Shot("nine-1", -1);
-        Field("page").SetValue(Value("catalog"), 1);
+        Page(1);
         Shot("nine-2", -1);
-        Field("page").SetValue(Value("catalog"), 0);
+        Page(0);
         configuration.Looks.RemoveRange(0, 3);
 
         Sources((Storage.GlamourDresser, "", Freshness.Current), (Storage.Armoire, "", Freshness.Earlier), (Storage.Saddlebag, "", Freshness.Never), (Storage.Retainer, "Seamstress", Freshness.Earlier));
         Shot("sync-old", -1);
-        Private("showSync").SetValue(window, true);
+        session.ShowStores = true;
         Shot("sync-list", -1);
-        Private("showSync").SetValue(window, false);
+        session.ShowStores = false;
         now = null;
         Shot("logged-out", -1);
 
@@ -459,7 +500,7 @@ internal static unsafe class Preview
             Scroll(-100);
             Shot("errands-market-end", -2);
             Scroll(100);
-            Private("open").SetValue(window, bought);
+            session.Open = bought;
             Click(new Vector2(630, 338));
             Shot("errands-market-list", -2);
             foreach (var (state, name) in new[] { (MarketState.Asking, "asking"), (MarketState.Silent, "silent"), (MarketState.Ready, "unknown"), (MarketState.Off, "off") })
@@ -476,7 +517,7 @@ internal static unsafe class Preview
             (market.Knows, market.State) = (prices, MarketState.Ready);
             market.Version++;
             configuration.Looks.Remove(bought);
-            Private("open").SetValue(window, almost);
+            session.Open = almost;
 
             // Before everything is read, and when that is not possible.
             var reading = typeof(WayBook).GetField("finder", BindingFlags.NonPublic | BindingFlags.Instance)!;
@@ -493,7 +534,7 @@ internal static unsafe class Preview
 
             void Open(Look look)
             {
-                Private("open").SetValue(window, look);
+                session.Open = look;
                 Click(tab);
             }
 
@@ -522,7 +563,7 @@ internal static unsafe class Preview
                 .Where(item => book.Finder!.Of(item) is [{ Kind: WayKind.MarketBoard }] && !book.Finder.LikeIt(item).Any()).Where((_, i) => i % 9 == 4).Take(8).ToList();
             var bought = new Look { Title = "Only for gil", Pieces = [.. traded.Select(Gear)] };
             configuration.Looks.Add(bought);
-            Private("open").SetValue(window, bought);
+            session.Open = bought;
             Click(tab);
             Shot("run-buy-button", -2, button);
             Click(button);
@@ -562,7 +603,7 @@ internal static unsafe class Preview
                 .Where(item => book.Finder!.Of(item) is [{ Duty: not 0 and var duty, Kind: WayKind.Duty }, ..] && DutyFacts.Read(game, duty) is { HasNpcs: true }).Where((_, i) => i % 400 == 7).Take(5).ToList();
             var fought = new Look { Title = "Only for the brave", Pieces = [.. dropped.Select(Gear)] };
             configuration.Looks.Add(fought);
-            Private("open").SetValue(window, fought);
+            session.Open = fought;
             Click(tab);
             Shot("run-duty-buttons", -2);
             Click(button);
@@ -592,13 +633,13 @@ internal static unsafe class Preview
             Shot("run-duty-runs", -2);
             var other = new Look { Title = "Another one", Pieces = fought.Pieces };
             configuration.Looks.Add(other);
-            Private("open").SetValue(window, other);
+            session.Open = other;
             Click(tab);
             Shot("run-busy", -2, button);
             Click(button);
             Same("one errand at a time", false, runs.IsAsking);
             configuration.Looks.Remove(other);
-            Private("open").SetValue(window, fought);
+            session.Open = fought;
             helper.Loot = _ => [runner.Job!.Goals[0].Item];
             Pass(200);
             Same("the farm is done", "Done", runner.State.ToString());
@@ -606,10 +647,10 @@ internal static unsafe class Preview
             Click(new Vector2(610, 881));
             Same("back to the errands again", false, runs.IsOpen(fought));
             helper.Unknown.UnionWith(Enumerable.Range(0, 3000).Select(i => (uint)i));
-            typeof(RunView).GetField("dutiesUntil", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(runs, 0L);
+            runs.ForgetDuties();
             Shot("run-duty-unknown", -2);
             helper.Unknown.Clear();
-            typeof(RunView).GetField("dutiesUntil", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(runs, 0L);
+            runs.ForgetDuties();
             configuration.Looks.Remove(fought);
 
             LookPiece Gear(uint item) => new() { Kind = PieceKind.Gear, Id = item, Name = names.Of(PieceKind.Gear, item) };
@@ -701,7 +742,7 @@ internal static unsafe class Preview
             Vector2 kept = new(630, 338), removed = new(860, 338), second = new(800, 466), last = new(800, 880), putBack = new(990, 397); // the first two are tabs
             var many = new Look { Pieces = [.. Enumerable.Range(0, 14).Select(number => new LookPiece { Name = $"Piece {number}" })] };
             saves = 0;
-            Private("open").SetValue(window, many);
+            session.Open = many;
             Click(second);
             Expect("a click without Ctrl", "", 0);
             Click(second, true);
@@ -714,7 +755,7 @@ internal static unsafe class Preview
             Click(putBack, true);
             Expect("Put back", "2 13", 4);
             Click(new Vector2(300, 283)); // to the catalog
-            Private("open").SetValue(window, many);
+            session.Open = many;
             Click(second, true, 20);
             Expect("opened again, it lists what it is made of", "1 2 13", 5);
 
@@ -743,6 +784,33 @@ internal static unsafe class Preview
             }
         }
 
+        // From one design to the other and back, each time with the settings of the one that is open.
+        void TrySettings()
+        {
+            const string FirstOne = "settings-";
+            if (!IsWanted(FirstOne))
+                return;
+            var medal = new Vector2(148, 729);
+            Shot("settings-hover", -1, medal);
+            Click(medal);
+            Shot("settings-menu", -1, new Vector2(230, 800));
+            Choose("Gallery and route");
+            Same("the other design", Layout.Gallery, configuration.Layout);
+            Point(null);
+            Same("it is as large as it was the last time, or as small as it can be", MathF.Max(scale, 0.7f), frame.Scale);
+            Choose("settings");
+            Choose("The book");
+            Same("back to the book", Layout.Book, configuration.Layout);
+            Point(null);
+
+            void Choose(string name)
+            {
+                Point(ImGui.GetMousePos() / scale + corner);
+                var (from, to) = places.Find(name);
+                Click((((from + to) / 2) / scale) + corner); // the mouse goes by the size of the book
+            }
+        }
+
         // What the mouse does with the character. The picture itself only changes in the game.
         void MoveCharacter()
         {
@@ -752,7 +820,7 @@ internal static unsafe class Preview
             Vector2 middle = new(398, 571), hat = new(398, 428), beside = new(800, 571);
             var height = 477 * scale;
             Dress(0);
-            Private("open").SetValue(window, looks[0]);
+            session.Open = looks[0];
             Wheel(beside, 3);
             Expect("the wheel beside the picture", 0, 1, 0, 0);
             Wheel(middle, 1);
@@ -883,7 +951,7 @@ internal static unsafe class Preview
             Open(looks[faced], PlateWindowState.Plates, 15);
             Shot("plate-facewear", faced);
             maker.Reset();
-            typeof(PlateView).GetField("open", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(plates, null);
+            plates.Close();
             now = having;
 
             void Page(string name, PlateWindowState state, int? chosen, Vector2? mouse = null, bool result = false)
@@ -892,15 +960,15 @@ internal static unsafe class Preview
                     pretend.State = state;
                 else
                     Open(looks[0], state, chosen);
-                typeof(PlateView).GetField("nextReading", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(plates, 0L);
+                plates.ReadAgain();
                 Shot(name, 0, mouse);
             }
 
             void Open(Look look, PlateWindowState state, int? chosen)
             {
                 pretend.State = state;
-                typeof(PlateView).GetMethod("Open", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(plates, [look]);
-                typeof(PlateView).GetField("chosen", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(plates, chosen);
+                plates.Open(look);
+                plates.Choose(chosen);
             }
 
             // Until the question of the game is answered.
@@ -924,7 +992,7 @@ internal static unsafe class Preview
                 return;
             Vector2 scissors = new(148, 441), hanger = new(148, 298), search = new(1200, 345), pieceTab = new(618, 394), jobs = new(1028, 394), order = new(1116, 394), mine = new(1218, 394), dyeable = new(1320, 394);
             Vector2 undo = new(554, 283), export = new(1186, 283), done = new(1291, 283), weapon = Place(0, 0), head = Place(0, 1), body = Place(0, 2), hands = Place(0, 3), legs = Place(0, 4), feet = Place(0, 5), glasses = Place(0, 6), rightRing = Place(1, 4), leftRing = Place(1, 5), accessory = Place(1, 6);
-            var atelier = (Atelier)Value("atelier");
+            var atelier = session.Atelier.Atelier;
             var before = configuration.Looks.Count;
             Dress(0);
             Vector2 rope = new(1212, 992), corner = new(1440, 940); // the rope of the large raccoon hangs below the window
@@ -1057,7 +1125,7 @@ internal static unsafe class Preview
             Shot("atelier-copy", -2, export);
             Click(export); // Export, which does nothing yet
             Click(done); // Done
-            if (Private("open").GetValue(window) != friend || (bool)Value("inAtelier"))
+            if (session.Open != friend || session.InAtelier)
                 throw new InvalidOperationException("Without a change it does not go back to the look");
             Click(new Vector2(411, 283));
             Click(body, true);
@@ -1159,11 +1227,7 @@ internal static unsafe class Preview
         // The shades are not in rows of the same height, so this only fits for the first ones.
         static Vector2 Swatch(int column, int row) => new(597 + (column * 41.3f), 445 + (row * 46));
 
-        FieldInfo Private(string name) => typeof(MainWindow).GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!;
-
-        object Value(string name) => Private(name).GetValue(window)!;
-
-        FieldInfo Field(string name) => typeof(Catalog).GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!;
+        void Page(int number) => typeof(Catalog).GetField("page", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(typeof(Book).GetField("catalog", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(bound), number);
 
         void Sources(params (Storage Storage, string Owner, Freshness Freshness)[] sources)
         {
@@ -1183,10 +1247,10 @@ internal static unsafe class Preview
             if (IsNamed(name) == others)
                 return;
             if (look > -2)
-                Private("open").SetValue(window, look < 0 ? null : configuration.Looks[look]);
+                session.Open = look < 0 ? null : configuration.Looks[look];
             var start = Environment.TickCount64;
             Point(mouse);
-            foreach (var overlap in overlaps.Find(ImGui.GetDrawData(), art.Texture!.Handle, [.. SolidParts.Select(PlaceOf)], PlaceOf("note")))
+            foreach (var overlap in inGallery ? places.Overlaps() : overlaps.Find(ImGui.GetDrawData(), art.Texture!.Handle, [.. SolidParts.Select(PlaceOf)], PlaceOf("note")))
             {
                 Console.WriteLine($"{name}, size {scale}: {overlap}");
                 Environment.ExitCode = 1;
@@ -1217,13 +1281,13 @@ internal static unsafe class Preview
         // Moves the mouse and draws until everything is there.
         void Point(Vector2? mouse)
         {
-            Private("nextReading").SetValue(window, 0L);
+            session.ReadAgain();
             typeof(WayBook).GetField("judgeUntil", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(book, 0L);
-            io.MousePos = mouse is { } place ? (place - Art.Corner) * scale : new Vector2(-1000);
+            io.MousePos = mouse is { } place ? (place - corner) * scale : new Vector2(-1000);
             var start = Environment.TickCount64;
             for (var calm = 0; calm < 6 && Environment.TickCount64 - start < 20_000; calm++)
             {
-                if (!art.Settled || photos.Busy)
+                if (frame.Layout == Layout.Book ? !art.Settled || photos.Busy : !shelf.Settled || portraits.Busy)
                     (calm, _) = (0, Thread.Yield());
                 Frame();
             }
@@ -1232,6 +1296,7 @@ internal static unsafe class Preview
         void Frame()
         {
             ImGui.NewFrame();
+            places.Clear();
             ImGui.GetBackgroundDrawList().AddRectFilledMultiColor(Vector2.Zero, new Vector2(width, height), 0xFFB08A6A, 0xFF6A9A7A, 0xFF4A6A5A, 0xFF8A7A9A);
             ImGui.SetNextWindowPos(Vector2.Zero);
             window.PreDraw();
