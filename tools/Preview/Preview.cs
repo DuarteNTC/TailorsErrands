@@ -229,22 +229,35 @@ internal static unsafe class Preview
         var photos = new CardPhotos(textureProvider, data, log);
         var stage = new Stage(art, lettering);
         var createFinder = typeof(Plugin).GetMethod("CreateWayFinder", BindingFlags.NonPublic | BindingFlags.Static)!.CreateDelegate<Func<WayFinder>>();
+        List<WornPiece> worn = [];
+        Wearer? wearer = new Wearer(8, 1);
         Func<Need, bool?> has = Pretend;
-        var book = new WayBook(createFinder, need => has(need));
+        var level = 90u;
+        var gil = 1_203_000u;
+        var player = Fake.Of<IPlayer>((method, given) => method.Name switch
+        {
+            "Read" => now,
+            "Wearer" => wearer,
+            "Worn" => worn,
+            "Has" => has((Need)given[0]!),
+            "CountOf" => CountOf((uint)given[0]!),
+            "get_Level" => level,
+            _ => null,
+        });
+        var book = new WayBook(createFinder, player);
         var pieces = new PieceList(stage, create, book);
         var names = new EnglishNames(data);
         var shown = string.Empty; // the last window of the game that was asked for
-        var ways = new WayView(stage, pieces, book, Fake.Of<IGuide>((method, given) => shown = $"{method.Name} {given[0]}"), names);
+        var guidepost = new Guidepost(stage, book, Fake.Of<IGuide>((method, given) => shown = $"{method.Name} {given[0]}"));
+        var ways = new WayView(stage, pieces, book, guidepost, names);
+        var errands = new ErrandView(stage, pieces, book, guidepost, ways, names);
         var createMatcher = typeof(Plugin).GetMethod("CreateMatcher", BindingFlags.NonPublic | BindingFlags.Static)!.CreateDelegate<Func<LookMatcher>>();
         var importer = new LookImporter(new LinkReader(), createMatcher);
         var pretend = new PretendPlates();
         var maker = Plugin.CreatePlateMaker(pretend);
         var plates = new PlateView(stage, pieces, maker, item => item % 2 == 0);
-        List<WornPiece> worn = [];
-        Wearer? wearer = new Wearer(8, 1);
-        var player = Fake.Of<IPlayer>((method, _) => method.Name switch { "Read" => now, "Wearer" => wearer, "Worn" => worn, _ => null });
         var createWardrobe = typeof(Plugin).GetMethod("CreateWardrobe", BindingFlags.NonPublic | BindingFlags.Static)!.CreateDelegate<Func<Wardrobe>>();
-        var window = new MainWindow(configuration, importer, stage, pieces, plates, ways, pictures, photos, preview, player, createWardrobe, names);
+        var window = new MainWindow(configuration, importer, stage, pieces, plates, ways, errands, pictures, photos, preview, player, createWardrobe, names);
         window.OnOpen();
         ((Task)typeof(PieceList).GetField("tags", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(pieces)!).Wait();
         while (book.Finder == null && !book.Failed)
@@ -262,6 +275,7 @@ internal static unsafe class Preview
         }
 
         DrawWays();
+        DrawErrands();
         RemovePieces();
         MoveCharacter();
         DrawPlates();
@@ -322,6 +336,123 @@ internal static unsafe class Preview
             _ => true,
         };
 
+        // Some of every currency, and what is in the bags.
+        uint CountOf(uint item)
+            => item == Price.Gil ? gil : data.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(item) is { ItemUICategory.RowId: 100, StackSize: var most } && gil > 0 ? Math.Min(most / 4, 100_000) : now?.CountOf(item) ?? 0;
+
+        // What is left to do, for each look of the player and somebody who has nothing for it. Then for somebody who has some of it, and what the clicks do.
+        void DrawErrands()
+        {
+            const string FirstOne = "errands-";
+            if (!IsWanted(FirstOne))
+                return;
+            Vector2 tab = new(740, 338), list = new(800, 640), back = new(290, 283), button = new(989, 422), gain = new(720, 477);
+            var nothing = new Belongings();
+            nothing.Sources.AddRange(having.Sources);
+            now = nothing;
+            (has, level) = (need => need.Kind is not (NeedKind.Event or NeedKind.Series), 100);
+            foreach (var (i, look) in looks.Index())
+            {
+                Dress(i);
+                Open(look);
+                Shot($"errands-{i + 1}", -2);
+                Scroll(-100);
+                Shot($"errands-{i + 1}-end", -2);
+            }
+
+            // Early in the story and with little money.
+            (has, level, gil) = (need => need.Kind switch { NeedKind.Quest => need.Id < 66000, NeedKind.QuestOpen => true, NeedKind.Achievement => null, NeedKind.Zone => need.Id < 500, _ => false }, 60, 0);
+            Dress(0);
+            Open(looks[0]);
+            Shot("errands-early", -2);
+            Scroll(-6);
+            Shot("errands-early-more", -2);
+            (has, level, gil) = (Pretend, 90, 1_203_000);
+            now = having;
+            Shot("errands-some", -2);
+            Scroll(-100);
+            Shot("errands-some-end", -2);
+            var before = having.Sources.ToList();
+            Sources((Storage.GlamourDresser, "", Freshness.Current), (Storage.Armoire, "", Freshness.Never), (Storage.Saddlebag, "", Freshness.Never), (Storage.Retainer, "Seamstress", Freshness.Earlier));
+            Scroll(100);
+            Shot("errands-unread", -2);
+            having.Sources.Clear();
+            having.Sources.AddRange(before);
+            now = null;
+            Shot("errands-logged-out", -2);
+
+            // From an errand to the map, and to the page about what it brings.
+            now = nothing;
+            (has, level) = (need => need.Kind is not (NeedKind.Event or NeedKind.Series), 100);
+            Open(looks[0]);
+            Scroll(100);
+            Click(button);
+            Same("the button of an errand", "ShowOnMap Varsarudh, Old Sharlayan (11.8, 9.9)", shown);
+            Shot("errands-hover", -2, gain);
+            Click(gain);
+            Same("what it brings", true, ways.IsOpen(looks[0]));
+            Shot("errands-gain", -2);
+            Click(back);
+            shown = string.Empty;
+            Click(button);
+            Same("back to the errands", "ShowOnMap Varsarudh, Old Sharlayan (11.8, 9.9)", shown);
+
+            // Somebody who has everything, in some way.
+            var glasses = looks.SelectMany(look => look.Pieces).First(piece => piece.Kind == PieceKind.Facewear);
+            var almost = new Look { Title = "Almost there", Pieces = [Gear(26461), Gear(33069), Gear(45048), glasses] };
+            var other = book.Finder!.LikeIt(26461).First();
+            now = new Belongings();
+            now.Sources.AddRange(having.Sources);
+            now.Add(other, new Place(Storage.GlamourDresser));
+            now.Add(book.Of(33069).First(option => option.Way.Container != 0).Way.Container, new Place(Storage.Inventory));
+            now.Add(45048, new Place(Storage.Retainer, "Seamstress"));
+            now.Add(44262, new Place(Storage.Inventory));
+            configuration.Looks.Add(almost);
+            Open(almost);
+            Shot("errands-almost", -2);
+            Scroll(-100);
+            Shot("errands-almost-end", -2);
+            Scroll(100);
+            saves = 0;
+            Click(new Vector2(995, 459));
+            Same("the one the player has", other, almost.Pieces[0].Id);
+            Same("its name", names.Of(PieceKind.Gear, other), almost.Pieces[0].Name);
+            Same("the look is saved", 1, saves);
+            Shot("errands-almost-less", -2);
+            now = new Belongings();
+            now.Sources.AddRange(having.Sources);
+            almost.Pieces.ForEach(piece => now.Add(piece.Id, new Place(Storage.GlamourDresser)));
+            now.AddUnlocked(PieceKind.Facewear, glasses.Id);
+            Shot("errands-none", -2);
+
+            // Before everything is read, and when that is not possible.
+            var reading = typeof(WayBook).GetField("finder", BindingFlags.NonPublic | BindingFlags.Instance)!;
+            var done = reading.GetValue(book);
+            reading.SetValue(book, new TaskCompletionSource<WayFinder>().Task);
+            Shot("errands-reading", -2);
+            reading.SetValue(book, Task.FromException<WayFinder>(new IOException()));
+            Shot("errands-failed", -2);
+            reading.SetValue(book, done);
+            configuration.Looks.Remove(almost);
+            (has, level, now) = (Pretend, 90, having);
+
+            LookPiece Gear(uint item) => new() { Kind = PieceKind.Gear, Id = item, Name = names.Of(PieceKind.Gear, item) };
+
+            void Open(Look look)
+            {
+                Private("open").SetValue(window, look);
+                Click(tab);
+            }
+
+            void Scroll(float steps)
+            {
+                Point(list);
+                io.MouseWheel = steps;
+                Frame();
+                Frame();
+            }
+        }
+
         // The page about a piece, for each kind of way.
         void DrawWays()
         {
@@ -348,18 +479,19 @@ internal static unsafe class Preview
             Click(new Vector2(800, 430));
             Shot("ways-coffer", -2);
             Click(new Vector2(995, 468));
-            Expect("the button for the map", "ShowOnMap Enie, The Firmament (12.1, 14.0)", shown);
+            Same("the button for the map", "ShowOnMap Enie, The Firmament (12.1, 14.0)", shown);
             Click(back);
-            Expect("one step back", true, ways.IsOpen(many));
+            Same("one step back", true, ways.IsOpen(many));
             Click(back);
-            Expect("back to the look", false, ways.IsOpen(many));
+            Same("back to the look", false, ways.IsOpen(many));
 
             // Another piece that looks the same, first from the store and then one the player has.
+            saves = 0;
             Click(first);
             Click(new Vector2(995, 518));
-            Expect("the one that looks the same", "25359 Boltfiend's Swallowtail", $"{many.Pieces[0].Id} {many.Pieces[0].Name}");
-            Expect("it is saved", 1, saves);
-            Expect("back to the look with it", false, ways.IsOpen(many));
+            Same("the one that looks the same", "25359 Boltfiend's Swallowtail", $"{many.Pieces[0].Id} {many.Pieces[0].Name}");
+            Same("it is saved", 1, saves);
+            Same("back to the look with it", false, ways.IsOpen(many));
 
             // What the player has can be better than any way: another piece that looks the same, and the coffer a piece comes in.
             var finder = book.Finder!;
@@ -389,12 +521,12 @@ internal static unsafe class Preview
             reading.SetValue(book, done);
             now = having;
             configuration.Looks.Remove(many);
+        }
 
-            static void Expect(string what, object wanted, object actual)
-            {
-                if (!wanted.Equals(actual))
-                    throw new InvalidOperationException($"{what}: {actual}, expected {wanted}");
-            }
+        static void Same(string what, object wanted, object actual)
+        {
+            if (!wanted.Equals(actual))
+                throw new InvalidOperationException($"{what}: {actual}, expected {wanted}");
         }
 
         // Takes pieces out of a look and puts them back by clicking, with rows of the same height and more of them than fit. Then what it looks like.
@@ -403,7 +535,7 @@ internal static unsafe class Preview
             const string FirstOne = "pieces-";
             if (!IsWanted(FirstOne))
                 return;
-            Vector2 removed = new(750, 338), second = new(800, 466), last = new(800, 880), putBack = new(990, 397);
+            Vector2 kept = new(630, 338), removed = new(860, 338), second = new(800, 466), last = new(800, 880), putBack = new(990, 397); // the first two are tabs
             var many = new Look { Pieces = [.. Enumerable.Range(0, 14).Select(number => new LookPiece { Name = $"Piece {number}" })] };
             saves = 0;
             Private("open").SetValue(window, many);
@@ -436,7 +568,7 @@ internal static unsafe class Preview
             Shot("pieces-removed-none", 0);
             look.Pieces.ForEach(piece => piece.Removed = true);
             Shot("pieces-removed-all", 0);
-            Click(new Vector2(630, 338));
+            Click(kept);
             Shot("pieces-none", 0);
             look.Pieces.ForEach(piece => piece.Removed = false);
 
@@ -921,6 +1053,7 @@ internal static unsafe class Preview
         void Point(Vector2? mouse)
         {
             Private("nextReading").SetValue(window, 0L);
+            typeof(WayBook).GetField("judgeUntil", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(book, 0L);
             io.MousePos = mouse is { } place ? (place - Art.Corner) * scale : new Vector2(-1000);
             var start = Environment.TickCount64;
             for (var calm = 0; calm < 6 && Environment.TickCount64 - start < 20_000; calm++)

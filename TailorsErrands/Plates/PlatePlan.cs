@@ -121,8 +121,13 @@ public sealed class PlatePlan
         return plan;
     }
 
-    // Only what the page of the look says something about. A dye the game does not know is saved as undyed, which is not a reason to take a colour off.
-    private static List<(int Channel, byte Dye)> ToDye(LookPiece piece, Colours has, int channels)
+    /// <summary>
+    /// What to change about the colours of a piece. Only what the page of the look says something about: a dye the game does not know is saved as undyed,
+    /// which is not a reason to take a colour off.
+    /// </summary>
+    /// <param name="has">Its colours now.</param>
+    /// <param name="channels">How many dyes it takes.</param>
+    public static List<(int Channel, byte Dye)> ToDye(LookPiece piece, Colours has, int channels)
     {
         var toDye = new List<(int, byte)>();
         for (var channel = 0; channel < Math.Min(channels, piece.Dyes.Count); channel++)

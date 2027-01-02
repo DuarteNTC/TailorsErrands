@@ -17,9 +17,14 @@ A [Dalamud](https://github.com/goatcorp/Dalamud) plugin for FINAL FANTASY XIV. Y
   search. The game does not keep that record up to date for the armoire, so the plugin remembers what was in there when you last opened it.
 - Shows the best way to get each piece you lack. A click on the piece lists all of them: vendors, trades, the market board, recipes, quests, duties with
   the chance of a drop, levequests, achievements, FATEs, retainer ventures, events, the online store and more. You see what it costs, who has it and where
-  they are, and what has to be done first, such as a quest, with a mark for what your character did already. What you can do right now comes first. Buttons
-  open the game's map, crafting log and Duty Finder at the right place. Where a piece comes in a coffer or is traded for a token, a click on that tells how
-  to get it.
+  they are, and what has to be done first, such as a quest, with a mark for what your character did already. What is easiest for your character comes first.
+  Buttons open the game's map, crafting log and Duty Finder at the right place. Where a piece comes in a coffer or is traded for a token, a click on that
+  tells how to get it.
+- Plans the errands for a whole look, in the tab next to its pieces: what you can do now, what needs something else first, and what is only there during an
+  event, for real money or not at all. The plan goes by your level, gil and currencies, by your quests and duties, and by where you have been.
+  - One trip or duty is good for as many pieces as possible, and another piece that looks the same takes the place of one that is harder to get.
+  - What has to be traded in comes before the trade, gil and currencies are only spent once, and a trip only for dyes comes last.
+  - The plan changes by itself with what you get. How long something takes is a rough guess, and prices on the market board are not known.
 - Says when you have another piece that looks the same, and lists all that do. **Use it** puts that one into the look instead.
 - **Sync** reads everything again and lists every storage: which ones are up to date, when the others were last read, and what to open. It opens and closes
   the saddlebag by itself. The rest gets its mark when you open it.
@@ -33,8 +38,8 @@ A [Dalamud](https://github.com/goatcorp/Dalamud) plugin for FINAL FANTASY XIV. Y
   not wear because of its race or sex are left out. Your work is saved in the catalog by itself. **Edit** on an imported look changes a copy of it.
 - **Export** gives a look of your own to others. **Copy as text** makes a text for a friend, who copies it and presses **Paste**. For Eorzea Collection, which
   has no way for a program to hand something in, it lists the names of all pieces and dyes in the order of the site. Click a line to copy it.
-- Lets you leave out what you do not like: hold Ctrl and click a piece of a look to remove it. It moves to the tab **Removed**, and **Put back** returns it to
-  its place. Your character, the count on the card and the glamour plate go by the pieces that are left.
+- Lets you leave out what you do not like: hold Ctrl and click a piece of a look to remove it. It moves to a tab of its own, **Removed**, and **Put back** returns it to
+  its place. Your character, the count on the card, the errands and the glamour plate go by the pieces that are left.
 - Puts a look on one of your 20 glamour plates once you have its pieces. Press **Craft glamour plate** on its page, open your glamour dresser and choose the
   plate. You see beforehand which dyes this uses up and which ones you lack. The plugin then fills the plate in the game's own window, with pieces from the
   glamour dresser and the armoire and dyes from your inventory. The game asks before it saves the plate, and only you answer that. Hold Ctrl on the button to
@@ -44,8 +49,7 @@ Apart from glamour plates and the saddlebag, the plugin only reads, and opens wi
 
 ## Planned
 
-- The easiest plan for you, by your level, gil, currencies and unlocked duties.
-- Progress that updates by itself.
+- Errands the plugin runs for you, to get what a look still needs.
 
 ## Use
 
@@ -62,10 +66,10 @@ while it waits for that page.
 `Data/sources.json`, the list of what the game's own data does not tell about getting things. It needs the lists of LuminaSupplemental, see the top of the file.
 
 `dotnet build TailorsErrands.slnx` builds the plugin and needs the .NET 10 SDK. `dotnet run -c Release` in `tools/Checks` tests the reading and
-matching and the ways to get every piece with the files of the installed game, without starting it, and the steps for a glamour plate with a stand-in for
-the game's windows.
+matching, the ways to get every piece and the errands for whole looks with the files of the installed game, without starting it, and the steps for a glamour
+plate with a stand-in for the game's windows.
 `dotnet run -c Release -- <output folder> [size]` in `tools/Preview` draws the window to PNG files, with the looks saved in the plugin's settings and made-up belongings,
-tries the clicks that remove pieces from a look, those on the page about a piece and those that make a look in the atelier, and what the mouse does with the character, and reports texts that run into each other. Try a small size too, such as `0.45`. With `none` as the folder it only reports.
+tries the clicks that remove pieces from a look, those on its errands, those on the page about a piece and those that make a look in the atelier, and what the mouse does with the character, and reports texts that run into each other. Try a small size too, such as `0.45`. With `none` as the folder it only reports.
 
 ## Credits
 

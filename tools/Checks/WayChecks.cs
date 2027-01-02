@@ -13,10 +13,9 @@ using TailorsErrands.Ways;
 /// <summary>How to get things: the order of the ways, some pieces I know about, and that there is something to say about all others.</summary>
 internal static class WayChecks
 {
-    public static void Run(GameData game, ItemTags tags, Action<string, object?, object?> check)
+    /// <returns>For the checks that need it too, because it takes a moment to make.</returns>
+    public static WayFinder Run(GameData game, ItemTags tags, Action<string, object?, object?> check)
     {
-        Sorting(check);
-
         // Somebody who plays in another language gets the same ways.
         var german = Task.Run(() =>
         {
@@ -26,61 +25,105 @@ internal static class WayChecks
         var clock = Stopwatch.StartNew();
         var finder = new WayFinder(game);
         Console.WriteLine($"     ways ready in {clock.ElapsedMilliseconds} ms");
+        Sorting(game, finder, check);
         Pieces(game, finder, check);
         Everything(game, finder, tags, check);
 
         var pieces = game.GetExcelSheet<Item>()!.Where(WayFinder.IsPiece).Select(item => item.RowId).ToList();
         check("pieces that differ in German", string.Join(", ", pieces.Where(piece => !Kinds(finder, piece).SequenceEqual(Kinds(german.Result.Finder, piece))).Take(8)), "");
         check("mistakes in German", Mistakes(german.Result.Game, german.Result.Finder, pieces), "");
+        return finder;
 
         static IEnumerable<WayKind> Kinds(WayFinder finder, uint piece) => finder.Of(piece).Select(way => way.Kind).Order();
     }
 
-    private static void Sorting(Action<string, object?, object?> check)
+    private static void Sorting(GameData game, WayFinder finder, Action<string, object?, object?> check)
     {
-        static Need Quest(uint id) => new(NeedKind.Quest, id, $"Needs quest {id}");
+        const uint Unclear = 40033; // nobody knows where that is from
+        uint QuestOf(string name) => game.GetExcelSheet<Quest>()!.First(quest => quest.Name.ToString() == name).RowId;
+        uint done = QuestOf("A Bold Decision"), last = QuestOf("The Sweetest Thing"), first = QuestOf("An Ideal Marriage"); // one after the other
+        Need did = new(NeedKind.Quest, done, "Needs a quest"), todo = new(NeedKind.Quest, last, "Needs another quest"), untold = new(NeedKind.Achievement, 3, "Needs an achievement");
+        var who = new PretendCharacter { Did = need => need.Kind switch { NeedKind.Quest => need.Id != last && need.Id != first, NeedKind.Achievement => null, _ => false } };
+
         static Need Event(uint id) => new(NeedKind.Event, id, $"Only during event {id}", "", true);
         static Way Of(WayKind kind, string name, params Need[] needs) => new(kind, 1, name, name) { Needs = needs };
-        static bool? Has(Need need) => need.Id switch { 1 => true, 2 => false, _ => null }; // done, not done, unknown
-        static bool IsClear(Way way) => way.Prices.All(price => price.Item != 99); // nobody knows where that is from
-        static string InOrder(params Way[] ways) => string.Join(", ", WayBook.Sort(ways, Has, IsClear).Select(option => $"{option.Way.Title}{(option.Others.Count > 0 ? $" +{option.Others.Count}" : "")} {option.Reach}"));
+        IReadOnlyList<Option> Sort(params Way[] ways) => new Judge(finder, who).Sort(1, ways);
+        string InOrder(params Way[] ways) => string.Join(", ", Sort(ways).Select(option => $"{option.Way.Title}{(option.Others.Count > 0 ? $" +{option.Others.Count}" : "")} {option.Reach}"));
 
-        var (vendor, craft, dungeon) = (Of(WayKind.Vendor, "vendor", Quest(2)), Of(WayKind.Craft, "craft"), Of(WayKind.Duty, "dungeon", Quest(1), Quest(3)));
-        check("what can be done now comes first", InOrder(vendor, Of(WayKind.Event, "fair", Event(2)), dungeon, craft), "craft Open, dungeon Open, vendor Locked, fair Closed");
-        check("the same with another quest is one way", InOrder(vendor, Of(WayKind.Vendor, "vendor", Quest(1)), Of(WayKind.Vendor, "vendor", Quest(2), Quest(1))), "vendor +2 Open");
+        var (vendor, craft, dungeon) = (Of(WayKind.Vendor, "vendor", todo), Of(WayKind.Craft, "craft"), Of(WayKind.Duty, "dungeon", did, untold));
+        Way fair = Of(WayKind.Event, "fair", Event(2)), store = Of(WayKind.OnlineStore, "store"), odd = Of(WayKind.Vendor, "odd") with { Prices = [new Price(Unclear, 1)] };
+        check("the easiest comes first", InOrder(vendor, dungeon, craft), "craft Open, vendor Locked, dungeon Open");
+        check("and what leads nowhere comes last", InOrder(fair, odd, store, vendor), "vendor Locked, store Open, odd Open, fair Closed");
+        check("the same with another quest is one way", InOrder(vendor, Of(WayKind.Vendor, "vendor", did), Of(WayKind.Vendor, "vendor", todo, did)), "vendor +2 Open");
         check("the same for another price is not", InOrder(craft, craft with { Prices = [new Price(5, 1)] }), "craft Open, craft Open");
-        check("less trouble first", InOrder(craft with { Trouble = 9 }, Of(WayKind.Craft, "easy") with { Trouble = 2 }), "easy Open, craft Open");
+        check("less trouble first", InOrder(craft with { Trouble = 90 }, Of(WayKind.Craft, "easy") with { Trouble = 2 }), "easy Open, craft Open");
 
-        check("what asks for something unknown comes last", InOrder(Of(WayKind.Vendor, "odd") with { Prices = [new Price(99, 1)] }, vendor, craft), "craft Open, odd Open, vendor Locked");
+        var dear = Of(WayKind.Vendor, "dear") with { Prices = [new Price(Price.Gil, 50_000)] };
+        check("with little money", InOrder(dear, craft), "craft Open, dear Open");
+        who.Bags[Price.Gil] = 1_000_000;
+        check("with much money", InOrder(craft, dear), "dear Open, craft Open");
+        who.Bags.Clear();
 
-        static Way Fair(uint id, uint state) => new(WayKind.Event, 1, $"fair {id}", "") { Needs = [Event(id), Quest(state)] };
-        check("only the last time of an event", string.Join(", ", WayBook.Sort([Fair(7, 1), Fair(9, 1), Fair(8, 1)], _ => false, IsClear).Select(option => $"{option.Way.Title} {option.Reach}")), "fair 9 Closed");
-        check("the event that is on", string.Join(", ", WayBook.Sort([Fair(7, 1), Fair(9, 1), Fair(8, 1)], need => need.Id is 1 or 8, IsClear).Select(option => $"{option.Way.Title} {option.Reach}")), "fair 8 Open");
+        Way old = Of(WayKind.Duty, "old") with { Challenge = Challenge.Extreme, Level = 50, Unrestricted = true }, recent = old with { Title = "recent", Level = 100 }, easy = Of(WayKind.Duty, "easy") with { Challenge = Challenge.Dungeon, Level = 100 };
+        check("a duty far below the level", InOrder(recent, easy, old), "old Open, easy Open, recent Open");
+        who.Level = 50;
+        check("the same duties at that level", InOrder(recent, easy, old), "old Open, easy Open, recent Open");
+        check("a rare drop", InOrder(old with { Title = "rare", Chance = 2 }, old), "old Open, rare Open");
+        who.Level = 100;
 
-        Way In(params Way[] inner) => Of(WayKind.Duty, "coffer") with { Container = 5, Inner = inner };
+        static Way Fair(uint id, Need state) => new(WayKind.Event, 1, $"fair {id}", "") { Needs = [Event(id), state] };
+        check("only the last time of an event", InOrder(Fair(7, did), Fair(9, did), Fair(8, did)), "fair 9 Closed");
+        who.Did = need => need.Kind != NeedKind.Event || need.Id == 8;
+        check("the event that is on", InOrder(Fair(7, did), Fair(9, did), Fair(8, did)), "fair 8 Open");
+        who.Did = need => need.Kind switch { NeedKind.Quest => need.Id != last && need.Id != first, NeedKind.Achievement => null, _ => false };
+
+        const uint Coffer = 33046;
+        Way In(params Way[] inner) => Of(WayKind.Duty, "coffer") with { Container = Coffer, Inner = inner };
         check("one way to the coffer is enough", InOrder(In(vendor, craft)), "coffer Open");
         check("a coffer behind a quest", InOrder(In(vendor)), "coffer Locked");
-        check("a coffer nobody can get now", InOrder(In(Of(WayKind.Event, "fair", Event(2)))), "coffer Closed");
-        check("a coffer that has to be unlocked itself", InOrder(In(craft) with { Needs = [Quest(2)] }), "coffer Locked");
+        check("a coffer nobody can get now", InOrder(In(fair)), "coffer Closed");
+        check("a coffer that has to be unlocked itself", InOrder(In(craft) with { Needs = [todo] }), "coffer Locked");
+        check("a coffer only for real money", InOrder(In(store), vendor), "vendor Locked, coffer Open");
+        who.Bags[Coffer] = 1;
+        check("the same for somebody who has it", InOrder(craft, In(fair)), "coffer Open, craft Open");
+        who.Bags.Clear();
 
-        var book = new WayBook(() => throw new IOException(), Has);
-        check("in a few words", string.Join(" / ", WayBook.Sort([vendor, In(vendor, craft), In(vendor) with { Title = "box" }, craft], Has, IsClear).Select(book.InShort)), "craft / coffer: craft / vendor (locked) / coffer: vendor (locked)");
-        check("what closes it", $"{book.ClosedBy(Fair(2, 2))} / {book.ClosedBy(In(Of(WayKind.Event, "fair", Event(2))))} / {book.ClosedBy(vendor)}", "Only during event 2 / Only during event 2 / ");
-        check("nothing before it is read", $"{book.Of(1).Count} {book.Failed}", "0 False");
-        book.Load();
-        for (var i = 0; i < 500 && !book.Failed; i++)
-            System.Threading.Thread.Sleep(10);
-        check("nothing when that is not possible", $"{book.Of(1).Count} {book.Failed}", "0 True");
+        var book = new WayBook(() => finder, who);
+        check("nothing before it is read", $"{book.Of(1).Count} {book.Judge == null} {book.Failed}", "0 True False");
+        Wait(book);
+        check("in a few words", string.Join(" / ", new[] { craft, In(craft), vendor, In(vendor) with { Container = Coffer + 1 } }.Select(way => book.InShort(Sort(way)[0]))), "craft / coffer: craft / vendor (locked) / coffer: vendor (locked)");
+        var judge = book.Judge!;
+        check("what closes it", $"{judge.ClosedBy(Fair(2, todo))} / {judge.ClosedBy(In(fair))} / {judge.ClosedBy(vendor)}", "Only during event 2 / Only during event 2 / ");
+        check("quests on the way", $"{judge.QuestsFor(todo)} / {judge.QuestsFor(did)} / {judge.QuestsFor(untold)}", "QuestLine { Left = 2, Next = An Ideal Marriage, Place = Curious Courier, Unnamed Island (12.5, 28.8) } /  / ");
+
+        const uint ForGil = 13775;
+        judge.Of(ForGil);
+        check("nothing has changed", $"{judge.IsCurrent()} {book.Judge == judge}", "True True");
+        who.Bags[1] = 5;
+        check("other money", judge.IsCurrent(), false);
+        judge = new Judge(finder, who);
+        judge.Of(ForGil);
+        who.Did = _ => false;
+        check("other things done", judge.IsCurrent(), false);
+
+        var failing = new WayBook(() => throw new IOException(), who);
+        Wait(failing);
+        check("nothing when that is not possible", $"{failing.Of(1).Count} {failing.Judge == null} {failing.Failed}", "0 True True");
     }
 
-    // For somebody who did everything, outside of events.
+    private static void Wait(WayBook book)
+    {
+        book.Load();
+        for (var i = 0; i < 1000 && book.Finder == null && !book.Failed; i++)
+            System.Threading.Thread.Sleep(5);
+    }
+
+    // For somebody who did everything outside of events, and has enough gil but nothing else.
     private static void Pieces(GameData game, WayFinder finder, Action<string, object?, object?> check)
     {
         var items = game.GetExcelSheet<Item>()!;
-        var book = new WayBook(() => finder, need => need.Kind is not (NeedKind.Event or NeedKind.Series or NeedKind.QuestOpen));
-        book.Load();
-        while (book.Finder == null)
-            System.Threading.Thread.Sleep(1);
+        var book = new WayBook(() => finder, new PretendCharacter { Bags = { [Price.Gil] = 1_200_000 } });
+        Wait(book);
 
         string Best(uint item) => book.Of(item) is [var best, ..] ? $"{book.InShort(best)}{(best.Way.Places.Count > 0 ? $" @ {best.Way.Places[0]}" : "")}" : finder.IsGone(item) ? "gone" : "unknown";
         foreach (var (id, expected) in new (uint, string)[]

@@ -7,7 +7,7 @@
     <DalamudFolder>$(AppData)\XIVLauncher\addon\Hooks\dev\</DalamudFolder>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../TailorsErrands/Character/PreviewCamera.cs;../../TailorsErrands/Owned/Belongings.cs;../../TailorsErrands/Plates/*.cs;../../TailorsErrands/Looks/EorzeaCollection.cs;../../TailorsErrands/Looks/ItemTags.cs;../../TailorsErrands/Looks/Look*.cs;../../TailorsErrands/Looks/Outfit.cs;../../TailorsErrands/Looks/Spot.cs;../../TailorsErrands/Looks/Wardrobe.cs;../../TailorsErrands/Looks/Atelier.cs;../../TailorsErrands/Ways/*.cs" Exclude="../../TailorsErrands/Ways/GameGuide.cs;../../TailorsErrands/Looks/LookImporter.cs;../../TailorsErrands/Plates/GamePlateWindow.cs" />
+    <Compile Include="../../TailorsErrands/Character/PreviewCamera.cs;../../TailorsErrands/Errands/*.cs;../../TailorsErrands/Owned/Belongings.cs;../../TailorsErrands/Plates/*.cs;../../TailorsErrands/Looks/EorzeaCollection.cs;../../TailorsErrands/Looks/ItemTags.cs;../../TailorsErrands/Looks/Look*.cs;../../TailorsErrands/Looks/Outfit.cs;../../TailorsErrands/Looks/Spot.cs;../../TailorsErrands/Looks/Wardrobe.cs;../../TailorsErrands/Looks/Atelier.cs;../../TailorsErrands/Ways/*.cs" Exclude="../../TailorsErrands/Ways/GameGuide.cs;../../TailorsErrands/Looks/LookImporter.cs;../../TailorsErrands/Plates/GamePlateWindow.cs" />
     <EmbeddedResource Include="../../TailorsErrands/Data/*.json" LogicalName="%(Filename)%(Extension)" />
     <Reference Include="Lumina" HintPath="$(DalamudFolder)Lumina.dll" />
     <Reference Include="Lumina.Excel" HintPath="$(DalamudFolder)Lumina.Excel.dll" />

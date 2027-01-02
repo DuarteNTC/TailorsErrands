@@ -24,7 +24,7 @@ public sealed partial class WayFinder
     private readonly Dictionary<uint, List<Hint>> hints = [];
     private readonly Dictionary<uint, IReadOnlyList<Way>> known = [];
     private readonly Dictionary<Model, List<uint>> models = [];
-    private readonly Dictionary<uint, bool> sources = []; // whether it is known where something is from
+    private readonly ILookup<uint, uint> contents; // the pieces inside of something
 
     // What a hint is about.
     private enum Origin : byte
@@ -68,6 +68,7 @@ public sealed partial class WayFinder
         this.FindRewards();
         for (var i = 0; i < this.supplement.Drops.Count; i++)
             this.Add(this.supplement.Drops[i].Item, new Hint(Origin.Drop, (uint)i));
+        this.contents = this.supplement.Drops.Where(drop => drop.Kind == DropKind.Container && this.pieces.Contains(drop.Item)).ToLookup(drop => drop.Source, drop => drop.Item);
         this.people = new People(game, this.supplement, this.words, Quartermasters);
         this.AddStore();
     }
@@ -93,8 +94,11 @@ public sealed partial class WayFinder
     /// <summary>Whether it is money. What gives it is all over the game, so the few ways that are known would mislead.</summary>
     public bool IsCurrency(uint item) => this.Items.GetRowOrDefault(item) is { ItemUICategory.RowId: 100 } or { StackSize: > 999 };
 
-    /// <summary>Whether it is known how to get everything a way asks for.</summary>
-    public bool IsClear(Way way) => this.IsClear(way, 4);
+    /// <summary>How many of an item the character can carry at once, or have of a currency.</summary>
+    public uint MostOf(uint item) => this.Items.GetRowOrDefault(item)?.StackSize ?? 1;
+
+    /// <summary>How long it takes to get to a place: 0 for a town, more for others.</summary>
+    public int Remoteness(Location place) => this.people.TroubleOf(place.Territory).Kind;
 
     /// <summary>What the game itself says about something that is no piece. Often a hint where it is from.</summary>
     public string About(uint item)
@@ -103,20 +107,6 @@ public sealed partial class WayFinder
     /// <summary>Other pieces that look the same.</summary>
     public IEnumerable<uint> LikeIt(uint item)
         => this.pieces.Contains(item) && this.models.TryGetValue(ModelOf(this.Items.GetRow(item)), out var same) ? same.Where(other => other != item) : [];
-
-    // Two things can be traded for each other, so the search has to end somewhere.
-    private bool IsClear(Way way, int steps)
-        => (way.Materials || way.Prices.All(price => this.HasSource(price.Item, steps))) && (way.Container == 0 || way.Inner.Any(inner => this.IsClear(inner, steps)));
-
-    private bool HasSource(uint item, int steps)
-    {
-        if (this.sources.TryGetValue(item, out var known) || steps == 0)
-            return known;
-        var found = this.IsCurrency(item) || this.Of(item).Any(way => this.IsClear(way, steps - 1));
-        if (found || steps == 4)
-            this.sources[item] = found;
-        return found;
-    }
 
     private string NameOf(uint item) => Words.Clean(this.Items.GetRow(item).Name);
 

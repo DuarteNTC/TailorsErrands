@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using TailorsErrands.Looks;
+using TailorsErrands.Plates;
 
 namespace TailorsErrands.Owned;
 
@@ -86,8 +87,24 @@ public sealed class Belongings
     private const uint HighQuality = 1_000_000;
     private const uint EventItems = 2_000_000;
 
-    private readonly Dictionary<uint, SortedSet<Place>> places = [];
+    private static readonly IComparer<Place> Order = Comparer<Place>.Create((a, b) =>
+        a.Storage != b.Storage ? a.Storage.CompareTo(b.Storage) : string.CompareOrdinal(a.Retainer, b.Retainer));
+
+    private readonly Dictionary<uint, Copies> items = [];
     private readonly HashSet<(PieceKind Kind, uint Id)> unlocked = [];
+
+    // Everything that is known about one item.
+    private sealed class Copies
+    {
+        public SortedSet<Place> Places { get; } = new(Order);
+
+        public uint Count { get; set; }
+
+        /// <summary>The colours of each copy, as far as the game tells them.</summary>
+        public List<Colours> Colours { get; } = [];
+
+        public bool HasUnseen { get; set; }
+    }
 
     /// <summary>Glamour dresser, armoire, saddlebag and every retainer.</summary>
     public List<Source> Sources { get; } = [];
@@ -105,7 +122,7 @@ public sealed class Belongings
         }
     }
 
-    public int Items => this.places.Count;
+    public int Items => this.items.Count;
 
     /// <summary>Item numbers in storages carry the quality: high quality and collectable items have their own range.</summary>
     public static uint BaseItem(uint item) => item switch
@@ -116,17 +133,29 @@ public sealed class Belongings
         _ => item,
     };
 
-    public void Add(uint item, Place place)
+    /// <param name="colours">Null if the game does not tell them.</param>
+    public void Add(uint item, Place place, uint count = 1, Colours? colours = null)
     {
         item = BaseItem(item);
         if (item == 0)
             return;
-        if (!this.places.TryGetValue(item, out var known))
-            this.places[item] = known = new SortedSet<Place>(Order);
-        known.Add(place);
+        if (!this.items.TryGetValue(item, out var known))
+            this.items[item] = known = new Copies();
+        known.Places.Add(place);
+        known.Count += count;
+        known.HasUnseen |= colours == null;
+        if (colours is { } seen)
+            known.Colours.Add(seen);
     }
 
     public void AddUnlocked(PieceKind kind, uint id) => this.unlocked.Add((kind, id));
+
+    /// <summary>How many there are of an item, everywhere together.</summary>
+    public uint CountOf(uint item) => this.items.GetValueOrDefault(item)?.Count ?? 0;
+
+    /// <summary>The colours of the copies of a piece, and whether there are others whose colours are not known.</summary>
+    public (IReadOnlyList<Colours> Known, bool HasUnseen) ColoursOf(uint item)
+        => this.items.TryGetValue(item, out var copies) ? (copies.Colours, copies.HasUnseen) : ([], false);
 
     /// <param name="unlockItem">The item that unlocks this facewear or accessory, 0 if there is none or it is not known yet.</param>
     public (Having Having, string Where) Of(PieceKind kind, uint id, uint unlockItem)
@@ -134,13 +163,13 @@ public sealed class Belongings
         if (this.unlocked.Contains((kind, id)))
             return (Having.Ready, "Unlocked");
         var item = kind == PieceKind.Gear ? id : kind == PieceKind.Unknown ? 0 : unlockItem;
-        if (!this.places.TryGetValue(item, out var known))
+        if (!this.items.TryGetValue(item, out var known))
             return (Having.Missing, "Missing");
 
-        var where = string.Join(", ", known);
+        var where = string.Join(", ", known.Places);
         if (kind != PieceKind.Gear)
             return (Having.ToUnlock, $"Use the item that unlocks it: {where}");
-        var having = known.Min.Storage switch
+        var having = known.Places.Min.Storage switch
         {
             Storage.GlamourDresser or Storage.Armoire => Having.Ready,
             Storage.Retainer => Having.WithRetainer,
@@ -148,7 +177,4 @@ public sealed class Belongings
         };
         return (having, char.ToUpperInvariant(where[0]) + where[1..]);
     }
-
-    private static readonly IComparer<Place> Order = Comparer<Place>.Create((a, b) =>
-        a.Storage != b.Storage ? a.Storage.CompareTo(b.Storage) : string.CompareOrdinal(a.Retainer, b.Retainer));
 }

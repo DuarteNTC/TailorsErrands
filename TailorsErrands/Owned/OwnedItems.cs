@@ -57,7 +57,11 @@ public sealed unsafe class OwnedItems : IPlayer
     private readonly Dictionary<uint, uint[]> outfits; // outfit → its pieces, in the order of the game's marks
     private readonly ushort[] facewear;
     private readonly uint[] accessories;
+    private readonly HashSet<uint> comesInHighQuality;
+    private readonly int[] fighters; // places in the game's list of levels
+    private readonly Dictionary<uint, List<uint>> aetherytes = []; // by zone. Attuning to one of them is what the game remembers about a visit.
 
+    private Belongings? last; // what was read before
     private string lastReport = string.Empty;
 
     /// <param name="retainerNames">Names by retainer. The game only knows them after a summoning bell was used, so they are remembered in here.</param>
@@ -81,6 +85,26 @@ public sealed unsafe class OwnedItems : IPlayer
         });
         this.facewear = data.GetExcelSheet<Glasses>().Where(row => row.RowId != 0).Select(row => (ushort)row.RowId).ToArray();
         this.accessories = data.GetExcelSheet<Ornament>().Where(row => row.RowId != 0).Select(row => row.RowId).ToArray();
+        this.comesInHighQuality = data.GetExcelSheet<Item>().Where(item => item.CanBeHq).Select(item => item.RowId).ToHashSet();
+        this.fighters = data.GetExcelSheet<ClassJob>().Where(job => job is { RowId: not 0, ExpArrayIndex: >= 0, DohDolJobIndex: < 0, IsLimitedJob: false }).Select(job => (int)job.ExpArrayIndex).Distinct().ToArray();
+        foreach (var crystal in data.GetExcelSheet<Aetheryte>().Where(crystal => crystal.IsAetheryte && crystal.Territory.RowId != 0))
+            this.AddAetheryte(crystal.Territory.RowId, crystal.RowId);
+        foreach (var zone in data.GetExcelSheet<TerritoryType>().Where(zone => zone.Aetheryte.RowId != 0 && !this.aetherytes.ContainsKey(zone.RowId)))
+            this.AddAetheryte(zone.RowId, zone.Aetheryte.RowId);
+    }
+
+    public uint Level
+    {
+        get
+        {
+            var state = PlayerState.Instance();
+            var best = 0;
+            if (state == null || state->ContentId == 0)
+                return 0;
+            foreach (var place in this.fighters)
+                best = Math.Max(best, state->ClassJobLevels[place]);
+            return (uint)best;
+        }
     }
 
     public Belongings? Read()
@@ -88,7 +112,7 @@ public sealed unsafe class OwnedItems : IPlayer
         var state = PlayerState.Instance();
         var inventory = InventoryManager.Instance();
         if (state == null || state->ContentId == 0 || inventory == null)
-            return null;
+            return this.last = null;
 
         var found = new Belongings();
         foreach (var (storage, containers) in AlwaysThere)
@@ -115,7 +139,17 @@ public sealed unsafe class OwnedItems : IPlayer
         this.AddSaddlebag(found, inventory, record, state->ContentId);
         this.AddRetainers(found, record, state->ContentId);
         this.Report(found, record);
-        return found;
+        return this.last = found;
+    }
+
+    // The game counts money and what the character carries. The rest is known from the last reading, which may be a second old.
+    public uint CountOf(uint item)
+    {
+        var inventory = InventoryManager.Instance();
+        if (inventory == null || item == 0)
+            return 0;
+        var carried = inventory->GetInventoryItemCount(item) + (this.comesInHighQuality.Contains(item) ? inventory->GetInventoryItemCount(item, true) : 0);
+        return Math.Max((uint)Math.Max(carried, 0), this.last?.CountOf(item) ?? 0);
     }
 
     public Wearer? Wearer()
@@ -185,6 +219,16 @@ public sealed unsafe class OwnedItems : IPlayer
             case NeedKind.Series:
                 var pvp = PvPProfile.Instance();
                 return pvp == null || !pvp->IsLoaded ? null : pvp->Series == id;
+            case NeedKind.Zone:
+                if (!this.aetherytes.TryGetValue(id, out var crystals))
+                    return null;
+                foreach (var crystal in crystals)
+                {
+                    if (ui->IsAetheryteUnlocked(crystal))
+                        return true;
+                }
+
+                return false;
             default:
                 return null;
         }
@@ -212,6 +256,7 @@ public sealed unsafe class OwnedItems : IPlayer
     public void OnLogout()
     {
         this.current.Clear();
+        this.last = null;
         this.saddlebagShownSince = 0;
         this.saddlebagRead = false;
         this.saddlebagAsked = 0;
@@ -276,7 +321,7 @@ public sealed unsafe class OwnedItems : IPlayer
             var slot = container->GetInventorySlot(i);
             if (slot == null || slot->ItemId == 0)
                 continue;
-            found.Add(slot->ItemId, new Place(storage));
+            found.Add(slot->ItemId, new Place(storage), (uint)Math.Max(slot->Quantity, 1), new Colours(slot->Stains[0], slot->Stains[1]));
             items?.Add(slot->ItemId);
         }
     }
@@ -311,9 +356,9 @@ public sealed unsafe class OwnedItems : IPlayer
         var isCurrent = items.Count > 0 || this.saddlebagRead || (record != null && record->IsSaddleBagCached);
         if (items.Count == 0 && !this.saddlebagRead && record != null)
         {
-            foreach (var item in Together(record->SaddleBagItemIds, record->PremiumSaddleBagItemIds))
+            foreach (var (item, count) in Together(record->SaddleBagItemIds, record->SaddleBagItemCount, record->PremiumSaddleBagItemIds, record->PremiumSaddleBagItemCount))
             {
-                found.Add(item, new Place(Storage.Saddlebag));
+                found.Add(item, new Place(Storage.Saddlebag), count);
                 items.Add(item);
             }
         }
@@ -351,31 +396,41 @@ public sealed unsafe class OwnedItems : IPlayer
         found.Sources.Add(new Source(storage, name, freshness, read, items ?? 0));
     }
 
-    // Empty slots are 0.
-    private static List<uint> Together(ReadOnlySpan<uint> first, ReadOnlySpan<uint> second)
+    /// <summary>What two parts of the game's record say, and how many there are of each. Empty slots are 0.</summary>
+    /// <param name="amounts">Can be empty, for things there is only one of in each slot.</param>
+    private static List<(uint Item, uint Count)> Together(ReadOnlySpan<uint> first, ReadOnlySpan<ushort> amounts, ReadOnlySpan<uint> second, ReadOnlySpan<ushort> secondAmounts)
     {
-        var items = new List<uint>();
-        foreach (var item in first)
-        {
-            if (item != 0)
-                items.Add(item);
-        }
-
-        foreach (var item in second)
-        {
-            if (item != 0)
-                items.Add(item);
-        }
-
+        var items = new List<(uint, uint)>();
+        AddPart(first, amounts);
+        AddPart(second, secondAmounts);
         return items;
+
+        void AddPart(ReadOnlySpan<uint> part, ReadOnlySpan<ushort> counts)
+        {
+            for (var i = 0; i < part.Length; i++)
+            {
+                if (part[i] != 0)
+                    items.Add((part[i], i < counts.Length ? Math.Max(counts[i], (ushort)1) : 1u));
+            }
+        }
     }
 
+    // The game's record does not have the colours.
     private void AddDresser(Belongings found, ItemFinderModule* record, ulong character)
     {
-        var open = this.OpenDresser()?.ConvertAll(piece => piece.Item);
-        var items = open ?? this.RecordedDresser(record);
-        items?.ForEach(item => found.Add(item, new Place(Storage.GlamourDresser)));
-        this.AddSource(found, character, "dresser", Storage.GlamourDresser, string.Empty, open != null || (record != null && record->IsGlamourDresserCached), items?.Count);
+        var place = new Place(Storage.GlamourDresser);
+        var open = this.OpenDresser();
+        var recorded = open == null ? this.RecordedDresser(record) : null;
+        open?.ForEach(piece => found.Add(piece.Item, place, 1, piece.Dyes));
+        recorded?.ForEach(item => found.Add(item, place));
+        this.AddSource(found, character, "dresser", Storage.GlamourDresser, string.Empty, open != null || (record != null && record->IsGlamourDresserCached), open?.Count ?? recorded?.Count);
+    }
+
+    private void AddAetheryte(uint zone, uint crystal)
+    {
+        if (!this.aetherytes.TryGetValue(zone, out var known))
+            this.aetherytes[zone] = known = [];
+        known.Add(crystal);
     }
 
     private List<StoredPiece>? OpenDresser()
@@ -443,7 +498,7 @@ public sealed unsafe class OwnedItems : IPlayer
             this.save();
         }
 
-        known?.ForEach(item => found.Add(item, new Place(Storage.Armoire)));
+        known?.ForEach(item => found.Add(item, new Place(Storage.Armoire), 1, default(Colours))); // nothing in there is dyed
         this.AddSource(found, character, "armoire", Storage.Armoire, string.Empty, open != null, known?.Count);
     }
 
@@ -473,11 +528,11 @@ public sealed unsafe class OwnedItems : IPlayer
                 var bags = entry.Item2.Value;
                 if (bags == null)
                     continue;
-                var items = Together(bags->EquippedItemIds, bags->ItemIds);
-                seen.Add(entry.Item1, items.Distinct().Count());
+                var items = Together(bags->EquippedItemIds, [], bags->ItemIds, bags->ItemCount);
+                seen.Add(entry.Item1, items.DistinctBy(item => item.Item).Count());
                 var place = new Place(Storage.Retainer, this.retainerNames.GetValueOrDefault(entry.Item1, string.Empty));
-                foreach (var item in items)
-                    found.Add(item, place);
+                foreach (var (item, count) in items)
+                    found.Add(item, place, count);
             }
         }
 
@@ -501,12 +556,12 @@ public sealed unsafe class OwnedItems : IPlayer
             return;
         var retainers = new List<string>();
         foreach (var entry in record->RetainerInventories)
-            retainers.Add($"{(this.retainerNames.ContainsKey(entry.Item1) ? "named" : "no name")} {(entry.Item2.Value == null ? -1 : Together(entry.Item2.Value->EquippedItemIds, entry.Item2.Value->ItemIds).Count)}");
+            retainers.Add($"{(this.retainerNames.ContainsKey(entry.Item1) ? "named" : "no name")} {(entry.Item2.Value == null ? -1 : Together(entry.Item2.Value->EquippedItemIds, [], entry.Item2.Value->ItemIds, []).Count)}");
         var bag = InventoryManager.Instance()->GetInventoryContainer(InventoryType.SaddleBag1);
         var report = $"{found.Items} different items; sync [{string.Join(", ", found.Sources.Select(source => $"{source.Storage} {source.Freshness} {source.Items}"))}]; "
             + $"dresser {Compare(this.OpenDresser()?.ConvertAll(piece => piece.Item), this.RecordedDresser(record))}, cached {record->IsGlamourDresserCached}; "
             + $"armoire open {this.OpenArmoire()?.Count.ToString() ?? "no"}, remembered {this.armoires.GetValueOrDefault(PlayerState.Instance()->ContentId)?.Count.ToString() ?? "no"}; "
-            + $"saddlebag {Together(record->SaddleBagItemIds, record->PremiumSaddleBagItemIds).Count}, cached {record->IsSaddleBagCached}, open {bag != null && bag->IsLoaded} with {(bag == null ? 0 : bag->Size)} slots; "
+            + $"saddlebag {Together(record->SaddleBagItemIds, [], record->PremiumSaddleBagItemIds, []).Count}, cached {record->IsSaddleBagCached}, open {bag != null && bag->IsLoaded} with {(bag == null ? 0 : bag->Size)} slots; "
             + $"retainers [{string.Join(", ", retainers)}], list ready {RetainersKnown}";
         if (report == this.lastReport)
             return;

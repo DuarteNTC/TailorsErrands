@@ -199,6 +199,13 @@ Check("facewear still to unlock", Where(PieceKind.Facewear, 7, 200), "ToUnlock: 
 Check("unlocked facewear", Where(PieceKind.Facewear, 8, 200), "Ready: Unlocked");
 Check("the number of facewear is not that of an item", Where(PieceKind.Facewear, 100), "Missing: Missing");
 Check("different items", having.Items, 4);
+having.Add(300, new Place(Storage.Inventory), 20);
+having.Add(1_000_300, new Place(Storage.Retainer, "Ann"), 5);
+Check("how many of an item", $"{having.CountOf(300)} {having.CountOf(100)} {having.CountOf(103)}", "25 3 0");
+having.Add(301, new Place(Storage.ArmouryChest), 1, new Colours(1, 0));
+having.Add(301, new Place(Storage.GlamourDresser));
+having.Add(302, new Place(Storage.Inventory), 1, new Colours(3, 4));
+Check("the colours of each copy", string.Join(" / ", new uint[] { 301, 302, 303 }.Select(item => having.ColoursOf(item) is var (known, hasUnseen) ? $"{string.Join(", ", known.Select(colours => $"{colours.First}+{colours.Second}"))} {hasUnseen}" : "")), "1+0 True / 3+4 False /  False");
 Check("everything read", having.SyncState, "Everything is up to date.");
 having.Sources.Add(new Source(Storage.Armoire, "", Freshness.Current, DateTime.UnixEpoch, 5));
 having.Sources.Add(new Source(Storage.GlamourDresser, "", Freshness.Earlier, DateTime.UnixEpoch, 5));
@@ -215,7 +222,8 @@ var outfits = game.GetExcelSheet<MirageStoreSetItem>()!.Where(o => o.RowId != 0)
 Check($"outfits that are also a piece of gear, of {outfits.Count}", outfits.Count(o => items.GetRow(o.RowId).EquipSlotCategory.RowId != 0), 0);
 
 AtelierChecks.Run(game, matcher, (name, actual, expected) => Check($"atelier: {name}", actual, expected));
-WayChecks.Run(game, tags, (name, actual, expected) => Check($"ways: {name}", actual, expected));
+var finder = WayChecks.Run(game, tags, (name, actual, expected) => Check($"ways: {name}", actual, expected));
+new ErrandChecks(game, tags, finder, (name, actual, expected) => Check($"errands: {name}", actual, expected)).Run();
 CameraChecks.Run((name, actual, expected) => Check($"camera: {name}", actual, expected));
 
 // Glamour plates, first without the game and then the parts of its data they need.

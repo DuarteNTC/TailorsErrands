@@ -18,8 +18,9 @@ public sealed partial class WayFinder
 
     /// <summary>The same offer is often made in many places.</summary>
     /// <param name="Festival">The event it belongs to, 0 for none.</param>
-    /// <param name="With">What else comes with it.</param>
-    private sealed record Offer(List<Price> Prices, List<Need> Needs, uint Festival, string With)
+    /// <param name="With">What else comes with it, in words.</param>
+    /// <param name="Others">The same as items.</param>
+    private sealed record Offer(List<Price> Prices, List<Need> Needs, uint Festival, string With, List<uint> Others)
     {
         public List<Location> Places { get; } = [];
 
@@ -86,7 +87,7 @@ public sealed partial class WayFinder
         // With two quests, either of them is enough: they are those of two jobs that wear the same piece.
         var quests = goods.QuestRequired.Select(quest => quest.RowId).Where(quest => quest != 0).ToList();
         foreach (var quest in quests.DefaultIfEmpty(0u))
-            this.AddOffer(offers, hint.Source, [new Price(Price.Gil, item.PriceMid)], quest == 0 ? needs : [.. needs, this.QuestNeed(quest)], shop.FestivalId, string.Empty);
+            this.AddOffer(offers, hint.Source, [new Price(Price.Gil, item.PriceMid)], quest == 0 ? needs : [.. needs, this.QuestNeed(quest)], shop.FestivalId, []);
     }
 
     private void ReadSpecialShop(Item item, Hint hint, Dictionary<string, Offer> offers)
@@ -103,13 +104,13 @@ public sealed partial class WayFinder
         if (trade.AchievementUnlock.RowId != 0)
             needs.Add(this.AchievementNeed(trade.AchievementUnlock.RowId));
         if (shop.RequiredContentFinderCondition.ValueNullable is { ContentLinkType: 1 } duty)
-            needs.Add(new Need(NeedKind.Duty, duty.Content.RowId, $"Needs {duty.Name}", string.Empty));
-        var others = trade.ReceiveItems.Where(received => received.Item.RowId != 0 && received.Item.RowId != item.RowId).Select(received => this.words.Amount(received.Item.Value, received.ReceiveCount));
+            needs.Add(this.DutyNeed(duty, $"Needs {duty.Name}"));
+        var others = trade.ReceiveItems.Where(received => received.Item.RowId != 0 && received.Item.RowId != item.RowId).Select(received => new Price(received.Item.RowId, received.ReceiveCount)).ToList();
         var festival = shop.RequiredFestival.RowId == 0 && prices.Any(price => this.treasureTrove.Contains(price.Item)) ? this.lastTrove.Festival : shop.RequiredFestival.RowId;
-        this.AddOffer(offers, hint.Source, prices, needs, festival, string.Join(", ", others));
+        this.AddOffer(offers, hint.Source, prices, needs, festival, others);
     }
 
-    private void AddOffer(Dictionary<string, Offer> offers, uint shop, List<Price> prices, List<Need> needs, uint festival, string with)
+    private void AddOffer(Dictionary<string, Offer> offers, uint shop, List<Price> prices, List<Need> needs, uint festival, List<Price> with)
     {
         // Somebody who only comes for an event sells only then.
         var places = this.people.OfShop(shop).GroupBy(place => festival != 0 ? festival : place.Festival, place => place.Place).ToList();
@@ -120,7 +121,7 @@ public sealed partial class WayFinder
 
         Offer Find(uint during)
         {
-            var offer = new Offer(prices, needs, during, with);
+            var offer = new Offer(prices, needs, during, string.Join(", ", with.Select(this.InWords)), with.ConvertAll(other => other.Item));
             return offers.TryGetValue(offer.Key, out var same) ? same : offers[offer.Key] = offer;
         }
     }
@@ -151,6 +152,7 @@ public sealed partial class WayFinder
             Needs = offer.Festival == 0 ? offer.Needs : [EventNeed(offer.Festival, festival), .. offer.Needs.Select(need => this.During(offer.Festival, need))],
             Places = places,
             Notes = offer.With.Length > 0 ? [$"Comes with {offer.With}"] : [],
+            With = offer.Others,
             Trouble = offer.Prices.Count + offer.Needs.Count,
         };
     }
@@ -191,6 +193,8 @@ public sealed partial class WayFinder
             ? new Need(NeedKind.Quest, row, $"Only if you did the quest {name} back then. {this.EventOf(quest.Festival.RowId)}", $"You did the quest {name}", true)
             : new Need(NeedKind.Quest, row, $"Needs the quest {name}", $"You did the quest {name}");
     }
+
+    private Need DutyNeed(ContentFinderCondition duty, string missing) => new(NeedKind.Duty, duty.Content.RowId, missing) { Quest = this.openers.GetValueOrDefault(duty.Content.RowId).Quest };
 
     // While an event is on, its quests can still be done.
     private Need During(uint festival, Need need)

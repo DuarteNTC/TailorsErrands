@@ -67,12 +67,14 @@ public sealed class Plugin : IDalamudPlugin
         this.lettering = new Lettering(PluginInterface.UiBuilder, Log);
         this.photos = new CardPhotos(TextureProvider, DataManager, Log);
         var stage = new Stage(this.art, this.lettering);
-        var book = new WayBook(CreateWayFinder, this.owned.Has);
+        var book = new WayBook(CreateWayFinder, this.owned);
         var pieces = new PieceList(stage, CreateTags, book);
         var names = new EnglishNames(DataManager);
+        var guidepost = new Guidepost(stage, book, new GameGuide(GameGui));
+        var ways = new WayView(stage, pieces, book, guidepost, names);
         this.plateMaker = CreatePlateMaker(new GamePlateWindow(this.owned));
         this.mainWindow = new MainWindow(configuration, new LookImporter(this.linkReader, CreateMatcher), stage, pieces, new PlateView(stage, pieces, this.plateMaker, this.owned.ArmoireTakes),
-            new WayView(stage, pieces, book, new GameGuide(GameGui), names), pictures, this.photos, this.preview, this.owned, CreateWardrobe, names);
+            ways, new ErrandView(stage, pieces, book, guidepost, ways, names), pictures, this.photos, this.preview, this.owned, CreateWardrobe, names);
         this.windowSystem.AddWindow(this.mainWindow);
 
         // Subscribe last. If the constructor throws, Dispose is never called and subscriptions would leak.

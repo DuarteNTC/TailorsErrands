@@ -5,10 +5,23 @@ using TailorsErrands.Looks;
 
 namespace TailorsErrands.Windows;
 
-/// <summary>One look: the player's character in it on a large card, and next to it the pieces, how to get one of them, or what the player does with the look: craft a plate, export it.</summary>
-public sealed class LookView(Stage stage, PieceList pieces, CharacterBox box, PlateView plates, ExportView export, WayView ways)
+/// <summary>
+/// One look: the player's character in it on a large card, and next to it the pieces, what is left to do for them, how to get one of them, or what the player does
+/// with the look: craft a plate, export it.
+/// </summary>
+public sealed class LookView(Stage stage, PieceList pieces, CharacterBox box, PlateView plates, ExportView export, WayView ways, ErrandView errands)
 {
-    private Look? removedOf; // the look whose removed pieces are shown, null while it is those the look is made of
+    // What is shown of the look that is open. Another one starts with its pieces.
+    private (Look? Of, Tab Tab) shown;
+
+    private enum Tab
+    {
+        Pieces,
+        Errands,
+
+        /// <summary>The pieces the player removed.</summary>
+        Removed,
+    }
 
     public enum Choice
     {
@@ -60,7 +73,7 @@ public sealed class LookView(Stage stage, PieceList pieces, CharacterBox box, Pl
             stage.Tooltip("Hold Ctrl and click to remove this look.");
         plates.DrawButton(look, Middle);
         if (choice != Choice.Stay)
-            this.removedOf = null;
+            this.shown = default;
         return choice;
     }
 
@@ -95,25 +108,37 @@ public sealed class LookView(Stage stage, PieceList pieces, CharacterBox box, Pl
         if (ways.IsOpen(look))
             return ways.Draw();
 
-        this.DrawTabs(look);
-        var changed = pieces.Draw(look, this.removedOf == look, out var asked);
+        var tab = this.DrawTabs(look);
+        if (tab == Tab.Errands)
+            return errands.Draw(look);
+        var changed = pieces.Draw(look, tab == Tab.Removed, out var asked);
         if (asked != null)
             ways.Open(look, asked);
         return changed;
     }
 
-    private void DrawTabs(Look look)
+    /// <returns>The one that is open.</returns>
+    private Tab DrawTabs(Look look)
     {
         const float Middle = 338;
         const string Hint = "Ctrl + click to remove";
+        var tab = this.shown.Of == look ? this.shown.Tab : Tab.Pieces;
         var kept = look.Kept().Count();
+        var removed = look.Pieces.Count - kept;
         var x = 578f;
-        if (stage.SmallButton($"Pieces ({kept})", this.removedOf != look, ref x, Middle))
-            this.removedOf = null;
-        if (stage.SmallButton($"Removed ({look.Pieces.Count - kept})", this.removedOf == look, ref x, Middle))
-            this.removedOf = look;
+        if (stage.SmallButton($"Pieces ({kept})", tab == Tab.Pieces, ref x, Middle, "pieces"))
+            this.shown = (look, Tab.Pieces);
+        if (stage.SmallButton(errands.Count(look) is { } count ? $"Errands ({count})" : "Errands", tab == Tab.Errands, ref x, Middle, "errands"))
+        {
+            this.shown = (look, Tab.Errands);
+            errands.Report(look);
+        }
+
+        if ((removed > 0 || tab == Tab.Removed) && stage.SmallButton($"Removed ({removed})", tab == Tab.Removed, ref x, Middle, "removed"))
+            this.shown = (look, Tab.Removed);
         var start = 1034 - stage.WidthOf(Hint, Style.Detail);
-        if (kept > 0 && this.removedOf != look && start > x + 5)
+        if (kept > 0 && tab == Tab.Pieces && start > x + 5)
             stage.Write(Hint, Style.Detail, Ink.Soft, start, Middle + 6);
+        return tab;
     }
 }

@@ -6,8 +6,10 @@ using System.Threading.Tasks;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility.Raii;
 using Lumina.Excel.Sheets;
+using TailorsErrands.Errands;
 using TailorsErrands.Looks;
 using TailorsErrands.Owned;
+using TailorsErrands.Plates;
 using TailorsErrands.Ways;
 
 namespace TailorsErrands.Windows;
@@ -40,10 +42,22 @@ public sealed class PieceList(Stage stage, Func<ItemTags> createTags, WayBook bo
     public Wearer? Wearer { get; set; }
 
     /// <summary>Reads what the game tells about its items. That takes a moment, so it happens in the background and only once the window is used.</summary>
-    public void Load()
+    /// <param name="looks">What the player is going to open.</param>
+    public void Load(IEnumerable<Look> looks)
     {
         this.tags ??= Task.Run(this.CreateTags);
-        book.Load();
+        var gear = looks.Select(look => look.Kept().Where(piece => piece.Kind == PieceKind.Gear).Select(piece => piece.Id).ToList()).ToList();
+        book.Load(finder =>
+        {
+            try
+            {
+                Planner.Practise(finder, gear);
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log.Warning(ex, "Could not plan ahead");
+            }
+        });
     }
 
     /// <summary>How many pieces a look has, how many of them the player has, and how many can go on a glamour plate right away.</summary>
@@ -89,10 +103,58 @@ public sealed class PieceList(Stage stage, Func<ItemTags> createTags, WayBook bo
         var dyes = DyesOf(piece);
         if (this.alike.TryGetValue((piece.Id, dyes), out var known))
             return known;
-        return this.alike[(piece.Id, dyes)] = finder.LikeIt(piece.Id)
-            .Where(other => ChannelsOf(other) >= dyes && this.Fits(other))
+        return this.alike[(piece.Id, dyes)] = this.Alike(finder, piece)
             .Select(other => (Item: other, this.Owned(PieceKind.Gear, other).Having))
             .Where(other => other.Having > Having.Missing).OrderByDescending(other => other.Having).FirstOrDefault().Item;
+    }
+
+    /// <summary>The pieces of a look, with everything the errands for them depend on.</summary>
+    /// <param name="unseen">Whether the player has a piece whose colours the game does not tell at this moment.</param>
+    public List<Wanted> WantedFor(Look look, out bool unseen)
+    {
+        var wanted = new List<Wanted>();
+        unseen = false;
+        foreach (var piece in look.Kept())
+        {
+            var mine = this.Find(piece) is { Having: > Having.Missing } ? piece.Id : 0;
+            var like = mine == 0 ? this.OwnedLike(piece) : 0;
+            var excuse = piece.Kind == PieceKind.Unknown ? "Not found in the game" : this.Fits(piece) ? string.Empty : ForOthers;
+            wanted.Add(new Wanted(piece, this.ItemOf(piece.Kind, piece.Id), like, piece.Kind == PieceKind.Gear && book.Finder is { } finder ? [.. this.Alike(finder, piece)] : [], this.ToDye(piece, mine + like, ref unseen), excuse));
+        }
+
+        return wanted;
+    }
+
+    // Other pieces that would do for this one.
+    private IEnumerable<uint> Alike(WayFinder finder, LookPiece piece)
+    {
+        var dyes = DyesOf(piece);
+        return finder.LikeIt(piece.Id).Where(other => ChannelsOf(other) >= dyes && this.Fits(other));
+    }
+
+    /// <param name="mine">What the player has for it already, 0 for nothing.</param>
+    /// <returns>For each colour it still needs, the dyes that make it.</returns>
+    private List<IReadOnlyList<uint>> ToDye(LookPiece piece, uint mine, ref bool unseen)
+    {
+        if (piece.Kind != PieceKind.Gear || piece.Dyes.TrueForAll(dye => dye == 0))
+            return [];
+        var toDye = PlatePlan.ToDye(piece, default, ChannelsOf(mine == 0 ? piece.Id : mine));
+        if (mine != 0)
+        {
+            // The copy that needs the fewest is the one to use.
+            var (known, hasUnseen) = this.Belongings!.ColoursOf(mine);
+            var best = known.Select(colours => PlatePlan.ToDye(piece, colours, ChannelsOf(mine))).MinBy(some => some.Count);
+            if (hasUnseen && best is not { Count: 0 })
+            {
+                unseen = true;
+                return [];
+            }
+
+            toDye = best ?? toDye;
+        }
+
+        var stains = Plugin.DataManager.GetExcelSheet<Stain>();
+        return [.. toDye.Where(dye => dye.Dye != 0 && stains.HasRow(dye.Dye)).Select(dye => PlatePlan.DyesFor(stains.GetRow(dye.Dye)))];
     }
 
     public Tags TagsOf(PieceKind kind, uint id) => this.tags is { IsCompletedSuccessfully: true } tags ? tags.Result.Of(kind, id) : default;
@@ -146,7 +208,7 @@ public sealed class PieceList(Stage stage, Func<ItemTags> createTags, WayBook bo
             return (MarkOf(Having.WithYou), $"Comes in the {this.Shown(PieceKind.Gear, container).Name} you have", Ink.Dark);
         var best = options[0];
         if (best.Reach == Reach.Closed)
-            return (MarkOf(Having.Missing), book.ClosedBy(best.Way), Ink.Soft);
+            return (MarkOf(Having.Missing), book.Judge!.ClosedBy(best.Way), Ink.Soft);
         var others = options.Count(option => option.Reach != Reach.Closed) - 1;
         var more = others switch { 0 => string.Empty, 1 => ", or\u00A01\u00A0other\u00A0way", _ => $", or\u00A0{others}\u00A0other\u00A0ways" }; // no new line inside of it
         return (SignOf(best.Way), book.InShort(best) + more, best.Reach == Reach.Open ? Ink.Dark : Ink.Soft);

@@ -4,7 +4,6 @@ using System.Linq;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility.Raii;
-using Dalamud.Utility;
 using TailorsErrands.Looks;
 using TailorsErrands.Owned;
 using TailorsErrands.Ways;
@@ -12,7 +11,7 @@ using TailorsErrands.Ways;
 namespace TailorsErrands.Windows;
 
 /// <summary>Every way to get a piece of a look, and other pieces that look the same. Takes the place of the pieces next to the card.</summary>
-public sealed class WayView(Stage stage, PieceList pieces, WayBook book, IGuide guide, EnglishNames names)
+public sealed class WayView(Stage stage, PieceList pieces, WayBook book, Guidepost guidepost, EnglishNames names)
 {
     private const float Left = 578, Right = 1040, Top = 384, Bottom = 910;
     private const float Side = 40, Indent = 56; // of an icon, and of the words next to it
@@ -32,10 +31,13 @@ public sealed class WayView(Stage stage, PieceList pieces, WayBook book, IGuide 
 
     public bool IsOpen(Look look) => this.open == look && look.Kept().Contains(this.piece);
 
-    public void Open(Look look, LookPiece piece)
+    /// <param name="item">Something else to start with, such as the coffer the piece comes in. The way back leads to the piece.</param>
+    public void Open(Look look, LookPiece piece, uint item = 0)
     {
         (this.open, this.piece) = (look, piece);
         this.trail.Clear();
+        if (item != 0 && item != pieces.ItemOf(piece.Kind, piece.Id))
+            this.trail.Add(item);
         var ways = book.Of(pieces.ItemOf(piece.Kind, piece.Id)).Select(option => $"{option.Way.Short} ({option.Reach})");
         Plugin.Log.Information("How to get {Piece}: {Ways}", piece.Name, string.Join("; ", ways));
     }
@@ -139,9 +141,10 @@ public sealed class WayView(Stage stage, PieceList pieces, WayBook book, IGuide 
     /// <returns>Where the next one starts.</returns>
     private float DrawOption(WayFinder finder, Option option, float x, float y, float end)
     {
-        var (way, reach, others) = option;
+        var (way, reach) = (option.Way, option.Reach);
+        var place = book.Judge!.PlacesFor([way])[0];
         float left = x + Indent, right = end, middle = y + 22;
-        if (this.ButtonFor(option) is ({ Length: > 0 } label, var press))
+        if (guidepost.ButtonFor(way, place, reach) is ({ Length: > 0 } label, var press))
         {
             right = end - stage.WidthOfSmallButton(label);
             var at = right;
@@ -161,11 +164,16 @@ public sealed class WayView(Stage stage, PieceList pieces, WayBook book, IGuide 
             baseline = this.DrawMaterials(way.Prices, left, baseline + 2);
         else
             baseline = this.DrawPrices(finder, way.Prices, left, baseline, EndAt(baseline));
-        baseline = this.DrawPlace(way.Places, left, baseline, EndAt(baseline));
+        if (place != null)
+            baseline = this.DrawPlace(place, way.Places, left, baseline, EndAt(baseline));
         foreach (var need in way.Needs)
-            baseline = this.DrawNeed(need, left, baseline, end);
-        if (reach == Reach.Locked && others.Count > 0)
-            baseline = this.DrawOthers(way, others, left, baseline, end);
+            baseline = guidepost.DrawNeed(need, left, baseline, end);
+        if (reach != Reach.Closed && place != null && book.Has(place.Visit) == false)
+            baseline = guidepost.DrawNeed(place.Visit, left, baseline, end);
+        if (reach != Reach.Closed && book.Judge.QuestsTo(way.Quest) is { Left: > 1 } line)
+            baseline = guidepost.DrawQuests(line, string.Empty, left - 29, baseline, end);
+        if (reach == Reach.Locked && option.Others.Count > 0)
+            baseline = this.DrawOthers(way, option.Others, left, baseline, end);
 
         // How to get what it comes in. A click tells more about it.
         if (way.Container != 0)
@@ -174,7 +182,7 @@ public sealed class WayView(Stage stage, PieceList pieces, WayBook book, IGuide 
                 baseline = stage.Signed(PieceList.MarkOf(Having.WithYou), $"You have it: {char.ToLowerInvariant(known.Where[0])}{known.Where[1..]}", Ink.Dark, left, baseline, end);
             var inner = book.Inside(way);
             foreach (var one in inner.Take(inner.Count > 4 ? 3 : 4))
-                baseline = stage.Signed(PieceList.SignOf(one.Way), one.Reach == Reach.Closed ? book.ClosedBy(one.Way) : book.InShort(one), one.Reach == Reach.Open ? Ink.Dark : Ink.Soft, left, baseline, end);
+                baseline = stage.Signed(PieceList.SignOf(one.Way), one.Reach == Reach.Closed ? book.Judge.ClosedBy(one.Way) : book.InShort(one), one.Reach == Reach.Open ? Ink.Dark : Ink.Soft, left, baseline, end);
             if (inner.Count > 4)
                 baseline = stage.Write($"and {inner.Count - 3} more ways", Style.Detail, Ink.Soft, left + 29, baseline, end);
         }
@@ -187,16 +195,6 @@ public sealed class WayView(Stage stage, PieceList pieces, WayBook book, IGuide 
         // The lines next to the button are shorter.
         float EndAt(float line) => line - 19 < middle + 20 ? right : end;
     }
-
-    // One for each way is enough: the window of the game that helps the most.
-    private (string Label, Action Press) ButtonFor(Option option) => option.Way switch
-    {
-        { Recipe: not 0 and var recipe } => ("Recipe", () => guide.ShowRecipe(recipe)),
-        { Duty: not 0 and var duty } when option.Reach == Reach.Open => ("Duty Finder", () => guide.ShowDuty(duty)),
-        { Link: { Length: > 0 } link } => ("Store page", () => Util.OpenLink(link)),
-        { Places: [var place, ..] } when option.Reach != Reach.Closed => ("Map", () => guide.ShowOnMap(place)),
-        _ => (string.Empty, () => { }),
-    };
 
     private float DrawPrices(WayFinder finder, IReadOnlyList<Price> prices, float left, float baseline, float end)
     {
@@ -231,30 +229,12 @@ public sealed class WayView(Stage stage, PieceList pieces, WayBook book, IGuide 
         return baseline + (materials.Count > 0 ? 38 : 0);
     }
 
-    private float DrawPlace(IReadOnlyList<Location> places, float left, float baseline, float end)
+    private float DrawPlace(Location best, IReadOnlyList<Location> places, float left, float baseline, float end)
     {
-        if (places.Count == 0)
-            return baseline;
         const int Most = 12;
-        var after = stage.Write($"{places[0]}{(places.Count > 1 ? $" and {places.Count - 1} more" : string.Empty)}", Style.Detail, Ink.Dark, left, baseline, end);
+        var after = stage.Write($"{best}{(places.Count > 1 ? $" and {places.Count - 1} more" : string.Empty)}", Style.Detail, Ink.Dark, left, baseline, end);
         if (places.Count > 1 && stage.Points(left, baseline - 18, end - left, after - baseline))
             stage.Tooltip(string.Join("\n", places.Take(Most)) + (places.Count > Most ? $"\nand {places.Count - Most} more" : string.Empty));
-        return after;
-    }
-
-    private float DrawNeed(Need need, float left, float baseline, float end)
-    {
-        var (mark, words, colour) = book.Has(need) switch
-        {
-            true => ("mark-good", need.Met, Ink.Good),
-            false => ("mark-none", need.Missing, need.Final ? Ink.Warning : Ink.Dark),
-            _ => ("mark-wait", need.Missing, Ink.Soft),
-        };
-        if (words.Length == 0)
-            return baseline;
-        var after = stage.Signed(new Sign(mark), words, colour, left, baseline, end);
-        if (mark == "mark-wait" && need.Kind == NeedKind.Achievement && stage.Points(left, baseline - 19, end - left, after - baseline))
-            stage.Tooltip("The game only knows after you opened your achievements once.");
         return after;
     }
 
@@ -338,7 +318,7 @@ public sealed class WayView(Stage stage, PieceList pieces, WayBook book, IGuide 
             .. book.Finder.LikeIt(piece.Id).Where(pieces.Fits)
                 .OrderByDescending(other => PieceList.ChannelsOf(other) >= dyes)
                 .ThenByDescending(other => pieces.Find(PieceKind.Gear, other)?.Having ?? Having.Missing)
-                .ThenBy(other => book.Of(other) is [var best, ..] ? ((int)best.Reach, (int)best.Way.Kind, best.Way.Trouble) : (int.MaxValue, 0, 0)),
+                .ThenBy(other => book.Of(other) is [var best, ..] ? (best.Prospect, best.Minutes) : ((Prospect)int.MaxValue, 0)),
         ];
     }
 }

@@ -46,6 +46,9 @@ public readonly record struct Price(uint Item, uint Count)
 /// <param name="Person">Empty if it is about the place only.</param>
 public sealed record Location(uint Territory, uint Map, float X, float Y, string Zone, string Person)
 {
+    /// <summary>To have been there before.</summary>
+    public Need Visit => new(NeedKind.Zone, this.Territory, $"You have not been to {this.Zone} yet");
+
     /// <summary>Whether it is the same person at the same spot. The numbers of the zones can differ, for a zone that changed during the story.</summary>
     public bool IsNextTo(Location other)
         => this.Zone == other.Zone && this.Person == other.Person && MathF.Abs(this.X - other.X) < 1 && MathF.Abs(this.Y - other.Y) < 1;
@@ -83,13 +86,40 @@ public enum NeedKind
 
     /// <summary>A PvP series that must be the current one.</summary>
     Series,
+
+    /// <summary>A zone the character must have been to. The number is its row in TerritoryType.</summary>
+    Zone,
 }
 
 /// <summary>Something the character must have done or reached.</summary>
 /// <param name="Missing">What to say while it is not so. Empty if that is not worth a line.</param>
 /// <param name="Met">What to say when it is so.</param>
 /// <param name="Final">The player can not do anything about it, or only wait.</param>
-public sealed record Need(NeedKind Kind, uint Id, string Missing, string Met = "", bool Final = false);
+public sealed record Need(NeedKind Kind, uint Id, string Missing, string Met = "", bool Final = false)
+{
+    /// <summary>The quest to do for it, 0 if it is not about one or that is not known.</summary>
+    public uint Quest { get; init; } = Kind == NeedKind.Quest ? Id : 0;
+}
+
+/// <summary>What it takes to do a duty.</summary>
+public enum Challenge
+{
+    /// <summary>It is not a duty.</summary>
+    None,
+    Dungeon,
+    Trial,
+    Raid,
+    Alliance,
+
+    /// <summary>Variant and criterion dungeons.</summary>
+    Variant,
+
+    /// <summary>For a party that prepares for it, at least while it is at the level the duty is made for.</summary>
+    Extreme,
+    Savage,
+    Chaotic,
+    Ultimate,
+}
 
 /// <summary>Whether a way is there for this character.</summary>
 public enum Reach
@@ -120,11 +150,34 @@ public sealed record Way(WayKind Kind, uint Icon, string Title, string Short)
     /// <summary>Where to go. All of them do, the ones that are easy to reach are first.</summary>
     public IReadOnlyList<Location> Places { get; init; } = [];
 
+    /// <summary>It takes real money.</summary>
+    public bool IsPaid { get; init; } = Kind == WayKind.OnlineStore;
+
     /// <summary>The item the piece comes in, for example a coffer. 0 for none.</summary>
     public uint Container { get; init; }
 
     /// <summary>Ways to the container.</summary>
     public IReadOnlyList<Way> Inner { get; init; } = [];
+
+    /// <summary>What else the player gets at the same time and for the same price, for example the other pieces in a coffer with a whole set.</summary>
+    public IReadOnlyList<uint> With { get; init; } = [];
+
+    /// <summary>How often a try gives it, in percent. If nobody knows, that is what is usual.</summary>
+    public float Chance { get; init; } = 100;
+
+    public Challenge Challenge { get; init; }
+
+    /// <summary>The level a duty is made for.</summary>
+    public uint Level { get; init; }
+
+    /// <summary>Somebody far above that level can do the duty with fewer people.</summary>
+    public bool Unrestricted { get; init; }
+
+    /// <summary>Row in the Quest sheet for one that gives it, 0 for none.</summary>
+    public uint Quest { get; init; }
+
+    /// <summary>Row in the Achievement sheet for one that gives it, 0 for none.</summary>
+    public uint Achievement { get; init; }
 
     /// <summary>Row in the Recipe sheet, 0 if it is not about one.</summary>
     public uint Recipe { get; init; }
@@ -144,6 +197,8 @@ public sealed record Way(WayKind Kind, uint Icon, string Title, string Short)
         var reach = Reach.Open;
         foreach (var need in this.Needs.Where(need => has(need) == false))
             reach = need.Final ? Reach.Closed : reach == Reach.Open ? Reach.Locked : reach;
+        if (reach == Reach.Open && this.Places.Count > 0 && this.Places.All(place => has(place.Visit) == false))
+            reach = Reach.Locked;
         if (this.Inner.Count == 0)
             return reach;
         var inner = this.Inner.Min(way => way.ReachFor(has)); // one of them is enough

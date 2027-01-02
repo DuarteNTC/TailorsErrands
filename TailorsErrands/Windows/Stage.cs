@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Text.RegularExpressions;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility.Raii;
 using TailorsErrands.Looks;
@@ -12,7 +13,7 @@ namespace TailorsErrands.Windows;
 public readonly record struct Sign(string Mark, uint Icon = 0, bool IsItem = false);
 
 /// <summary>Draws the window. Every place and size is given in pixels of the picture of the design, see <see cref="Art"/>.</summary>
-public sealed class Stage(Art art, ILettering lettering)
+public sealed partial class Stage(Art art, ILettering lettering)
 {
     private Vector2 origin;
     private bool canWrite;
@@ -160,7 +161,7 @@ public sealed class Stage(Art art, ILettering lettering)
     /// <summary>An icon that stands for something, such as a vendor or a dungeon.</summary>
     public void Symbol(uint icon, float x, float y, float side)
     {
-        var air = icon is >= 61000 and < 63000 ? 0 : 0.2f * side; // the others have no frame, and much air around them
+        var air = icon is < 1000 or (>= 61000 and < 63000) ? 0 : 0.2f * side; // the others have no frame, and much air around them
         this.Bare(icon, x - air, y - air, side + (2 * air));
     }
 
@@ -267,14 +268,14 @@ public sealed class Stage(Art art, ILettering lettering)
         return text.TrimEnd() + "...";
     }
 
-    /// <summary>Breaks a text into lines.</summary>
+    /// <summary>Breaks a text into lines. The last sentence stays in one line if that takes no more of them.</summary>
     public List<string> Wrap(string text, Style style, float width)
     {
         using var font = this.Use(style, text, out var size);
         var room = width * this.Scale * ImGui.GetFontSize() / size;
         var lines = new List<string>();
         var line = string.Empty;
-        foreach (var word in text.Split(' '))
+        foreach (var word in Gap().Split(text))
         {
             var longer = line.Length == 0 ? word : $"{line} {word}";
             if (line.Length > 0 && ImGui.CalcTextSize(longer).X > room)
@@ -286,6 +287,9 @@ public sealed class Stage(Art art, ILettering lettering)
             line = longer;
         }
 
+        const int Number = 3; // "12. " in front of a title is not a sentence
+        if (lines.Count > 0 && lines[^1].LastIndexOf(". ", StringComparison.Ordinal) is > Number and var stop && $"{lines[^1][(stop + 2)..]} {line}" is var last && ImGui.CalcTextSize(last).X <= room)
+            (lines[^1], line) = (lines[^1][..(stop + 1)], last);
         lines.Add(line);
         return lines;
     }
@@ -403,6 +407,10 @@ public sealed class Stage(Art art, ILettering lettering)
         ImGui.TextUnformatted(text);
         ImGui.SetWindowFontScale(1);
     }
+
+    // Where a line can end: not in the middle of "(11.6, 11.2)".
+    [GeneratedRegex(@" (?![^()]{0,12}\))")]
+    private static partial Regex Gap();
 
     // While the player pulls at the corner, the parts are still those for the size before.
     private float Fitting => this.Scale / art.Scale;

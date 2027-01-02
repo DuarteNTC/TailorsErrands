@@ -21,6 +21,9 @@ public sealed partial class WayFinder
     private readonly HashSet<uint> treasureTrove = [];
     private (uint Tomestone, uint Festival) lastTrove;
 
+    // The quest that opens a duty, by its row in InstanceContent.
+    private readonly Dictionary<uint, (int Rank, uint Quest)> openers = [];
+
     private void FindRewards()
     {
         foreach (var recipe in this.game.GetExcelSheet<Recipe>()!)
@@ -35,6 +38,7 @@ public sealed partial class WayFinder
                 this.events.TryAdd(quest.Festival.RowId, this.words.Event(genre.Name));
             if (quest.Name.ByteLength == 0)
                 continue; // not in the game any more
+            this.FindOpened(quest);
             foreach (var reward in quest.Reward.Where(reward => reward.RowId != 0))
             {
                 if (reward.Is<Item>())
@@ -70,6 +74,53 @@ public sealed partial class WayFinder
         }
     }
 
+    // Few quests say in their own column which duty they open. Others name it in their script, and so do some later ones about the same duty.
+    private void FindOpened(Quest quest)
+    {
+        const int Column = 1000;
+        Add(quest.InstanceContentUnlock.RowId, -Column);
+        foreach (var line in quest.QuestParams)
+        {
+            if (line.ScriptArg != 0 && line.ScriptInstruction.Data.Span.StartsWith("INSTANCEDUNGEON"u8))
+                Add(line.ScriptArg, quest.ClassJobLevel[0]);
+        }
+
+        void Add(uint duty, int rank)
+        {
+            if (duty != 0 && (!this.openers.TryGetValue(duty, out var known) || rank < known.Rank))
+                this.openers[duty] = (rank, quest.RowId);
+        }
+    }
+
+    /// <summary>What a quest is called, and where it starts. The place is null if that is not known.</summary>
+    public (string Name, Location? Place) AboutQuest(uint row)
+        => this.game.GetExcelSheet<Quest>()!.GetRowOrDefault(row) is { } quest ? (Words.Clean(quest.Name), this.StartOf(quest).FirstOrDefault()) : (string.Empty, null);
+
+    /// <summary>What is left to do for a quest that is not done yet: how many quests with this one, and the first of them.</summary>
+    public (int Count, uint First) QuestsLeft(uint quest, Func<uint, bool> isDone)
+    {
+        const byte OneIsEnough = 2;
+        var quests = this.game.GetExcelSheet<Quest>()!;
+        var left = new HashSet<uint>();
+        var first = quest;
+        var found = false;
+        var open = new Stack<uint>([quest]);
+        while (open.TryPop(out var row))
+        {
+            if (!left.Add(row) || quests.GetRowOrDefault(row) is not { } one)
+                continue;
+            var before = one.PreviousQuest.Select(previous => previous.RowId).Where(previous => quests.GetRowOrDefault(previous) is { Name.ByteLength: > 0 }).ToList();
+            if (one.PreviousQuestJoin == OneIsEnough && before.Count > 0)
+                before = before.Any(isDone) ? [] : before[..1];
+            before.RemoveAll(previous => isDone(previous));
+            if (before.Count == 0 && !found)
+                (first, found) = (row, true); // the start of the branch it went back on first
+            before.ForEach(open.Push);
+        }
+
+        return (left.Count, first);
+    }
+
     private IEnumerable<Way> DescribeRewards(Item item, List<Hint> hints)
     {
         foreach (var hint in hints)
@@ -85,7 +136,7 @@ public sealed partial class WayFinder
                 case Origin.Achievement:
                     var achievement = this.game.GetExcelSheet<Achievement>()!.GetRow(hint.Source);
                     var title = $"Achievement: {this.NameOfAchievement(achievement.RowId)}";
-                    yield return new Way(WayKind.Achievement, 60404, title, title) { Notes = [Words.Clean(achievement.Description)] };
+                    yield return new Way(WayKind.Achievement, 60404, title, title) { Notes = [Words.Clean(achievement.Description)], Achievement = achievement.RowId };
                     break;
                 case Origin.Series:
                     yield return new Way(WayKind.PvpSeries, 61806, $"PvP series {hint.Source}, level {hint.Row}", $"PvP series {hint.Source}")
@@ -102,10 +153,13 @@ public sealed partial class WayFinder
 
         if (item.RowId is >= FirstForWedding and <= LastForWedding)
         {
+            var plan = (item.RowId - FirstForWedding) % 3;
             yield return new Way(WayKind.Quest, 71221, "The Ceremony of Eternal Bonding", "Ceremony of Eternal Bonding")
             {
-                Notes = [$"For two who marry, with {Plans[(item.RowId - FirstForWedding) % 3]}"],
+                Notes = [$"For two who marry, with {Plans[plan]}"],
+                IsPaid = plan > 0,
                 Needs = [this.QuestNeed(Wedding)],
+                Quest = Wedding,
                 Places = this.StartOf(this.game.GetExcelSheet<Quest>()!.GetRow(Wedding)),
             };
         }
@@ -167,6 +221,7 @@ public sealed partial class WayFinder
             Prices = prices,
             Needs = [.. festival != 0 ? [EventNeed(festival, title)] : (Need[])[], .. quest.IsRepeatable ? [] : (Need[])[once]],
             Places = this.StartOf(quest),
+            Quest = quest.RowId,
             Trouble = level,
         };
     }
