@@ -226,6 +226,7 @@ var finder = WayChecks.Run(game, tags, (name, actual, expected) => Check($"ways:
 MarketChecks.Run(game, finder, (name, actual, expected) => Check($"market: {name}", actual, expected));
 new ErrandChecks(game, tags, finder, (name, actual, expected) => Check($"errands: {name}", actual, expected)).Run();
 AutomationChecks.Run(game, (name, actual, expected) => Check($"automation: {name}", actual, expected));
+HelperChecks.Run(game, finder, (name, actual, expected) => Check($"helpers: {name}", actual, expected));
 AttentionChecks.Run((name, actual, expected) => Check($"attention: {name}", actual, expected));
 CameraChecks.Run((name, actual, expected) => Check($"camera: {name}", actual, expected));
 

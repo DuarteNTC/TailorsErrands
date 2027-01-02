@@ -21,15 +21,14 @@ public sealed class RunView(Stage stage, PieceFacts pieces, RunDesk runs)
     /// <returns>Where the words next to it have to end.</returns>
     public float DrawButton(Look look, Errand errand, float end, float middle)
     {
-        var label = runs.LabelFor(errand);
-        if (label.Length == 0)
+        if (runs.OfferFor(errand) is not { } offer)
             return end;
-        var left = end - stage.WidthOfSmallButton(label);
+        var left = end - stage.WidthOfSmallButton(offer.Label);
         var x = left;
-        if (stage.SmallButton(label, true, ref x, middle, "run", works: !runs.IsWorking))
+        if (stage.SmallButton(offer.Label, true, ref x, middle, "run", works: offer.Works))
             runs.Ask(look, errand);
         if (ImGui.IsItemHovered())
-            stage.Tooltip(runs.ExplanationOf(errand));
+            stage.Tooltip(offer.Explanation);
         return left - 5;
     }
 
@@ -77,10 +76,12 @@ public sealed class RunView(Stage stage, PieceFacts pieces, RunDesk runs)
     {
         if (runs.Question is not { } question)
             return;
-        const float Left = 356, Width = 560, Room = 484, Middle = Left + (Width / 2), Row = 62, Line = 24;
+        const float Left = 356, Width = 560, Room = 484, Middle = Left + (Width / 2), Row = 62, Line = 24, PickRow = 34;
         var said = stage.Wrap(question.About, Style.Detail, Room);
+        var choices = question.Choices.Select(choice => (Is: choice, Detail: choice.Works ? [stage.Fit(choice.Detail, Style.Detail, Room - 58)] : stage.Wrap(choice.Detail, Style.Detail, Room - 58))).ToList(); // why one does not work has to be there in full
         var warning = question.Obstacle.Length == 0 ? [] : stage.Wrap(question.Obstacle, Style.Detail, Room);
-        float first = 84 + (said.Count * Line), below = first + (question.Choices.Count * Row) + (warning.Count * Line), height = below + 92, top = MathF.Round(612 - (height / 2));
+        var columns = question.Picks.Count > 4 ? 2 : 1;
+        float picks = 84 + (said.Count * Line), first = picks + ((question.Picks.Count + columns - 1) / columns * PickRow) + (question.Picks.Count > 0 ? 8 : 0), below = first + (choices.Count * Row) + (choices.Sum(choice => choice.Detail.Count - 1) * Line) + (warning.Count * Line), height = below + 92, top = MathF.Round(612 - (height / 2));
 
         // The lists on the page are windows of their own, so this has to be one to be in front of them.
         ImGui.SetCursorScreenPos(stage.At(Left, top));
@@ -91,27 +92,55 @@ public sealed class RunView(Stage stage, PieceFacts pieces, RunDesk runs)
         Centred(question.Title, Style.Title, Ink.Dark, top + 60);
         foreach (var (i, line) in said.Index())
             Centred(line, Style.Detail, Ink.Soft, top + 88 + (i * Line));
-        foreach (var (i, choice) in question.Choices.Index())
+        foreach (var (i, pick) in question.Picks.Index())
+        {
+            const float Side = 38, Gap = 10;
+            var width = (Width - (2 * Side) - ((columns - 1) * Gap)) / columns;
+            float x0 = Left + Side + (i % columns * (width + Gap)), at = top + picks + (i / columns * PickRow), stop = x0 + width - 4;
+            var (clicked, hovered, _) = stage.Area($"pick {pick.Item}", x0, at, width, PickRow - 2);
+            if (hovered)
+                stage.Glow(new Vector2(x0, at), new Vector2(x0 + width, at + PickRow - 2), 8);
+            if (clicked)
+                runs.Toggle(pick);
+            if (pick.IsOn)
+                stage.Part($"{Stage.NameOf(Mark.Good)}-small", x0 + 4, at + 4);
+            else
+                stage.Dot(x0 + 16, at + 16, 9, null);
+            stage.Icon(pick.Icon, x0 + 34, at + 3, 26);
+            if (pick.Price.Length > 0)
+            {
+                stop -= stage.WidthOf(pick.Price, Style.Detail);
+                stage.Write(pick.Price, Style.Detail, Ink.Soft, stop, at + 22);
+                stop -= 8;
+            }
+
+            stage.Write(stage.Fit(pick.Name, Style.Detail, stop - x0 - 68), Style.Detail, pick.IsOn ? Ink.Dark : Ink.Soft, x0 + 68, at + 22);
+        }
+
+        var y = top + first;
+        foreach (var (i, (choice, detail)) in choices.Index())
         {
             const float Side = 38;
-            var y = top + first + (i * Row);
-            var (clicked, hovered, _) = stage.Area($"choice {i}", Left + Side, y, Width - (2 * Side), Row - 4);
+            var high = Row + ((detail.Count - 1) * Line);
+            var (clicked, hovered, _) = stage.Area($"choice {i}", Left + Side, y, Width - (2 * Side), high - 4);
             if (hovered && choice.Works)
-                stage.Glow(new Vector2(Left + Side, y), new Vector2(Left + Width - Side, y + Row - 4), 8);
+                stage.Glow(new Vector2(Left + Side, y), new Vector2(Left + Width - Side, y + high - 4), 8);
             else if (hovered)
                 ImGui.SetMouseCursor(ImGuiMouseCursor.Arrow);
             if (clicked && choice.Works)
                 runs.Chosen = i;
             stage.Dot(Left + Side + 24, y + 29, 10, runs.Chosen == i && choice.Works ? Ink.Chosen : null);
             stage.Write(choice.Title, Style.Status, choice.Works ? Ink.Dark : Ink.Soft, Left + Side + 50, y + 25);
-            stage.Write(stage.Fit(choice.Detail, Style.Detail, Width - (2 * Side) - 58), Style.Detail, Ink.Soft, Left + Side + 50, y + 47);
+            foreach (var (j, line) in detail.Index())
+                stage.Write(line, Style.Detail, Ink.Soft, Left + Side + 50, y + 47 + (j * Line));
+            y += high;
         }
 
         foreach (var (i, line) in warning.Index())
             Centred(line, Style.Detail, Ink.Warning, top + below - ((warning.Count - i - 1) * Line) - 4);
         const string Cancel = "Cancel";
         var x = Middle - ((stage.WidthOfButton(question.Start) + 6 + stage.WidthOfButton(Cancel)) / 2);
-        var starts = stage.Button(question.Start, true, ref x, top + height - 52, question.Obstacle.Length == 0 && question.Choices[runs.Chosen].Works);
+        var starts = stage.Button(question.Start, true, ref x, top + height - 52, runs.CanBegin(question));
         if (stage.Button(Cancel, false, ref x, top + height - 52))
             runs.Cancel();
         else if (starts)

@@ -23,5 +23,8 @@ public interface ITraveller
     /// <param name="world">A row in the World sheet.</param>
     void GoToWorld(uint world);
 
+    /// <param name="person">A row in the ENpcBase sheet.</param>
+    void GoToPerson(uint person);
+
     void Stop();
 }

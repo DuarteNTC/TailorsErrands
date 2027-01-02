@@ -122,7 +122,7 @@ internal static class WayChecks
         check("in a few words", string.Join(" / ", new[] { craft, In(craft), vendor, In(vendor) with { Container = Coffer + 1 } }.Select(way => book.InShort(Sort(way)[0]))), "craft / coffer: craft / vendor (locked) / coffer: vendor (locked)");
         var judge = book.Judge!;
         check("what closes it", $"{judge.ClosedBy(Fair(2, todo))} / {judge.ClosedBy(In(fair))} / {judge.ClosedBy(vendor)}", "Only during event 2 / Only during event 2 / ");
-        check("quests on the way", $"{judge.QuestsFor(todo)} / {judge.QuestsFor(did)} / {judge.QuestsFor(untold)}", "QuestLine { Left = 2, Next = An Ideal Marriage, Place = Curious Courier, Unnamed Island (12.5, 28.8) } /  / ");
+        check("quests on the way", $"{judge.QuestsFor(todo)} / {judge.QuestsFor(did)} / {judge.QuestsFor(untold)}", "QuestLine { Left = 2, Quest = 70299, Next = An Ideal Marriage, Place = Curious Courier, Unnamed Island (12.5, 28.8) } /  / ");
 
         const uint ForGil = 13775;
         judge.Of(ForGil);

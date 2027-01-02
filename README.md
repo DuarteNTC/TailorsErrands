@@ -29,11 +29,16 @@ A [Dalamud](https://github.com/goatcorp/Dalamud) plugin for FINAL FANTASY XIV. Y
   - What has to be traded in comes before the trade, gil and currencies are only spent once, and a trip only for dyes comes last.
   - What there is to buy on the market board is one errand, sorted by world, with the sum. A piece that costs little there comes before one that takes many duties.
   - The plan changes by itself with what you get. How long something takes is a rough guess.
-- Runs errands for you, with a button next to them in the plan. It first asks what only you can decide. Then a page shows how it goes, with a **Stop** button, and `/errands stop`
+- Runs errands for you, with a button next to them in the plan and on the page about a piece. If an errand brings several things, you choose which ones you want. It first asks what only you can decide. Then a page shows how it goes, with a **Stop** button, and `/errands stop`
   ends it, too. If something is in the way, such as full bags, it stops by itself and says why.
-  - **Buy** goes to a market board and buys what the plan says, on another world if the best offer is there, and comes back. You choose how much that may cost: what the plan
+  - **Buy** on the market board goes to one and buys what the plan says, on another world if the best offer is there, and comes back. You choose how much that may cost: what the plan
     says, or up to 10% or 25% more. It only pays if the game asks for exactly the price from the list.
     If the game warns that you cannot equip a piece right now, it buys it anyway, because a glamour fits every job. In a city with a market board it does not teleport.
+  - **Buy** and **Trade** at a vendor go there and pay, with gil, seals, scrips, tomestones and most other currencies. This needs the plugin Knightshopper, which has to allow it once:
+    type `/knightshopper`, open its settings and add `TailorsErrands` under IPC. Where you have to hand over something else, such as books, totems or several things at once,
+    **Go there** takes you to the person, and you do the trade yourself.
+  - **Do the quests** has the plugin [Questionable](https://github.com/PunishXIV/Questionable) play the quests that give a piece, or those that somebody wants done before they sell it,
+    one after the other. If a quest lets you choose a reward, the plugin takes the piece you want. Some quests need you for a step, a higher level or another job.
   - **Run it** has a duty done again and again until you have everything from it. You choose how to play: with the game's own characters (Duty Support), alone without
     level sync, or with your own party. It never looks for strangers. Where the game wants to know who gets something, it rolls only for what you want.
     To take over in the middle, stop AutoDuty or leave the duty: that ends the errand, too.
@@ -69,7 +74,7 @@ Everything else only reads. To let a program play for you is against the terms o
 
 ## Planned
 
-- More kinds of errands that the plugin runs for you, such as quests.
+- More kinds of errands that the plugin runs for you, such as handing over books and totems.
 
 ## Use
 
@@ -108,6 +113,6 @@ the beginning of some names, such as `run-,errands-`, it only draws those. The p
 - [Fira Sans Condensed](https://github.com/mozilla/Fira) (OFL-1.1): the letters in the window.
 - [FFXIVClientStructs](https://github.com/aers/FFXIVClientStructs): the layout of the game's memory, including the record of its item search.
 - [Universalis](https://universalis.app): the prices on the market board, by the players who share them.
-- [MappingTheRealm](https://github.com/PunishXIV/MappingTheRealm) and [AutoDuty](https://github.com/erdelf/AutoDuty): bring your character to where an errand is, and through its duties.
+- [MappingTheRealm](https://github.com/PunishXIV/MappingTheRealm), [AutoDuty](https://github.com/erdelf/AutoDuty), [Questionable](https://github.com/PunishXIV/Questionable) and Knightshopper: bring your character to where an errand is, through duties and quests, and buy from vendors.
 - [LuminaSupplemental](https://github.com/Critical-Impact/LuminaSupplemental) (GPL-3.0): what drops where, what the online store sells, names of events and some
   people the game places by script, in `sources.json`. Everything else about getting a piece is read from the game.

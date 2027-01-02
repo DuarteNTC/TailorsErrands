@@ -49,6 +49,9 @@ public readonly record struct Price(uint Item, uint Count)
 /// <param name="Person">Empty if it is about the place only.</param>
 public sealed record Location(uint Territory, uint Map, float X, float Y, string Zone, string Person)
 {
+    /// <summary>The person. A row in the ENpcBase sheet, 0 if it is not about one or that is not known.</summary>
+    public uint Npc { get; init; }
+
     /// <summary>To have been there before.</summary>
     public Need Visit => new(NeedKind.Zone, this.Territory, $"You have not been to {this.Zone} yet");
 

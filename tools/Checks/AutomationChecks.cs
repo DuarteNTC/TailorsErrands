@@ -47,7 +47,7 @@ internal static class AutomationChecks
         check("with patience", job.Steps, 2);
         job.Goals[0].Got = 1;
         Pass(1_000);
-        check("it is done", $"{runner.State} {runner.Problem} {job.Ended} {string.Join("|", said)}", "Done  1 Chore: everything is there.");
+        check("it is done", $"{runner.State} {runner.Problem} {job.Ended} {string.Join("|", said)}", "Done  1 Chore: You have everything.");
         runner.Reset();
         check("and forgotten", $"{runner.State} {runner.Job}", "Idle ");
 
@@ -228,7 +228,7 @@ internal static class AutomationChecks
         trip = Sold();
         check("another character", $"{trip.Buy(() => trip.Traveller.IsOnTheWay, () => trip.Me.Character = 2, (8, 1, Near, 600))} / {trip.Clicks}", "Stopped: You changed to another character. 0x8 / go to 65, stop walking");
 
-        var crew = new Crew(trip.Me, trip.Traveller, trip.Board, new PretendHelper(trip.Me), new PretendMarket(), _ => null, world => $"World {world}", _ => { }, _ => { });
+        var crew = new Crew(trip.Me, trip.Traveller, trip.Board, new PretendHelper(trip.Me), new PretendShopper(trip.Me), new PretendQuests(trip.Me), new PretendMarket(), _ => null, world => $"World {world}", _ => null, _ => { }, _ => { }, _ => { });
         trip.Board.IsNear = true;
         check("able to shop", crew.ObstacleToShopping([Here, Near]), "");
         trip.Traveller.IsThere = false;
@@ -372,7 +372,7 @@ internal static class AutomationChecks
     }
 
     /// <summary>Runs a job until it is over, and says what became of it.</summary>
-    private abstract class Stand
+    internal abstract class Stand
     {
         private long now;
 

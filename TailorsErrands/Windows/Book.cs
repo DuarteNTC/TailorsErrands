@@ -32,7 +32,7 @@ public sealed class Book : IDesign
         this.runs = new RunView(stage, pieces, session.Runs);
         this.catalog = new Catalog(stage, pieces, session.Words, pictures, photos);
         this.lookView = new LookView(stage, session, box, new PieceList(stage, pieces), new PlateView(stage, pieces, session.Plates), new ExportView(stage, session.Export),
-            new WayView(stage, session.Trail, pieces, ways, guidepost, needs), new ErrandView(stage, session, ways, guidepost, needs, this.runs), this.runs);
+            new WayView(stage, session.Trail, pieces, ways, guidepost, needs, session, this.runs), new ErrandView(stage, session, ways, guidepost, needs, this.runs), this.runs);
         this.atelier = new AtelierView(stage, session.Atelier, pieces, box);
     }
 

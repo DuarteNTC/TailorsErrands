@@ -34,6 +34,11 @@ internal sealed class PretendAdventurer : IAdventurer
     public uint CountOf(uint item) => this.Bags.GetValueOrDefault(item);
 
     public void RollFor(uint item) => this.Rolls.Add(item);
+
+    /// <summary>Called when the character talks to somebody.</summary>
+    public Action<uint> Talk { get; set; } = _ => { };
+
+    public void TalkTo(uint person) => this.Talk(person);
 }
 
 /// <summary>Stands in for MappingTheRealm. Each trip takes two moments.</summary>
@@ -68,6 +73,12 @@ internal sealed class PretendTraveller(PretendAdventurer me, PretendBoard board)
     {
         board.Clicks.Add($"go to {world}");
         this.Go(world, () => (me.World, board.IsNear) = (world, false));
+    }
+
+    public void GoToPerson(uint person)
+    {
+        board.Clicks.Add($"go to person {person}");
+        this.Go(person, () => { });
     }
 
     public void Stop()

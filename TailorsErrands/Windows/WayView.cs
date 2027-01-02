@@ -12,7 +12,7 @@ using TailorsErrands.Ways;
 namespace TailorsErrands.Windows;
 
 /// <summary>Every way to get a piece of a look, and other pieces that look the same. Takes the place of the pieces next to the card.</summary>
-public sealed class WayView(Stage stage, WayTrail trail, PieceFacts pieces, WayBook book, Guidepost guidepost, NeedView needs)
+public sealed class WayView(Stage stage, WayTrail trail, PieceFacts pieces, WayBook book, Guidepost guidepost, NeedView needs, Session session, RunView runs)
 {
     private const float Left = 578, Right = 1040, Top = 384, Bottom = 910;
     private const float Side = 40, Indent = 56; // of an icon, and of the words next to it
@@ -25,7 +25,7 @@ public sealed class WayView(Stage stage, WayTrail trail, PieceFacts pieces, WayB
     /// <summary>The line above the page.</summary>
     public void DrawHeading(float x, float middle)
     {
-        if (stage.Button(trail.IsPiece ? "‹ Look" : "‹ Back", true, ref x, middle))
+        if (stage.Button(trail.IsStart ? "‹ Look" : "‹ Back", true, ref x, middle))
             trail.Back();
         stage.Write("How to get it", Style.Title, Ink.Dark, x + 10, middle + 7);
     }
@@ -103,15 +103,18 @@ public sealed class WayView(Stage stage, WayTrail trail, PieceFacts pieces, WayB
     {
         var (way, reach) = (option.Way, option.Reach);
         var place = book.Judge!.PlacesFor([way])[0];
-        float left = x + Indent, right = end, middle = y + 22;
+        float left = x + Indent, middle = y + 22, right = runs.DrawButton(session.Open!, session.Runs.ErrandFor(trail.Item, trail.Piece, option, place), end, middle);
         if (guidepost.ButtonFor(way, place, reach) is ({ Length: > 0 } label, var press))
         {
-            right = end - stage.WidthOfSmallButton(label);
+            right -= stage.WidthOfSmallButton(label);
             var at = right;
             if (stage.SmallButton(label, false, ref at, middle))
                 press();
-            right -= 8;
+            right -= 5;
         }
+
+        if (right < end)
+            right -= 3;
 
         if (way.Container != 0)
             stage.Icon(way.Icon, x + 4, y + 4, Side);

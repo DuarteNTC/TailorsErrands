@@ -11,6 +11,7 @@ namespace TailorsErrands.Pages;
 public sealed class WayTrail(PieceFacts pieces, WayBook book, EnglishNames names)
 {
     private readonly List<uint> trail = []; // items the player went on to from the piece, such as the coffer it comes in
+    private int start; // how many of them were there when the page opened
     private Look? open;
     private LookPiece? piece;
     private List<uint> alike = [];
@@ -20,7 +21,10 @@ public sealed class WayTrail(PieceFacts pieces, WayBook book, EnglishNames names
     public LookPiece Piece => this.piece!;
 
     /// <summary>The page is about the piece, and not about something it comes in.</summary>
-    public bool IsPiece => this.trail.Count == 0;
+    public bool IsPiece => this.trail.Count == 0 || this.trail[^1] == pieces.ItemOf(this.Piece.Kind, this.Piece.Id);
+
+    /// <summary>The way back leads to the look.</summary>
+    public bool IsStart => this.trail.Count <= this.start;
 
     /// <summary>What the page is about.</summary>
     public uint Item => this.trail.Count > 0 ? this.trail[^1] : pieces.ItemOf(this.Piece.Kind, this.Piece.Id);
@@ -69,23 +73,34 @@ public sealed class WayTrail(PieceFacts pieces, WayBook book, EnglishNames names
 
     public bool IsOpen(Look look) => this.open == look && look.Kept().Contains(this.piece);
 
-    /// <param name="item">Something else to start with, such as the coffer the piece comes in. The way back leads to the piece.</param>
+    /// <param name="item">Something else to start with, such as the coffer the piece comes in. The way back still leads to the look, because that is where the player was.</param>
     public void Open(Look look, LookPiece piece, uint item = 0)
     {
         (this.open, this.piece) = (look, piece);
         this.trail.Clear();
         if (item != 0 && item != pieces.ItemOf(piece.Kind, piece.Id))
             this.trail.Add(item);
+        this.start = this.trail.Count;
         var ways = book.Of(pieces.ItemOf(piece.Kind, piece.Id)).Select(option => $"{option.Way.Short} ({option.Reach})");
         Plugin.Log.Information("How to get {Piece}: {Ways}", piece.Name, string.Join("; ", ways));
     }
 
-    public void GoOn(uint item) => this.trail.Add(item);
+    /// <summary>To the page about something else, or back to it if the player was there already. Otherwise two things that lead to each other would make a way back without an end.</summary>
+    public void GoOn(uint item)
+    {
+        var at = this.trail.IndexOf(item);
+        if (at >= 0)
+            this.trail.RemoveRange(at + 1, this.trail.Count - at - 1);
+        else if (this.start == 0 && item == pieces.ItemOf(this.Piece.Kind, this.Piece.Id))
+            this.trail.Clear();
+        else
+            this.trail.Add(item);
+    }
 
     /// <summary>To what the player came from, or to the look.</summary>
     public void Back()
     {
-        if (this.trail.Count == 0)
+        if (this.IsStart)
             this.open = null;
         else
             this.trail.RemoveAt(this.trail.Count - 1);

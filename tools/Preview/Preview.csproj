@@ -10,7 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../TailorsErrands/**/*.cs" Exclude="../../TailorsErrands/bin/**;../../TailorsErrands/obj/**" />
-    <Compile Include="../Checks/PretendPlates.cs;../Checks/PretendMarket.cs;../Checks/PretendTrip.cs" />
+    <Compile Include="../Checks/PretendPlates.cs;../Checks/PretendMarket.cs;../Checks/PretendTrip.cs;../Checks/PretendHelpers.cs" />
     <EmbeddedResource Include="../../TailorsErrands/Data/*.json;../../TailorsErrands/Data/*.png;../../TailorsErrands/Data/*.ttf" LogicalName="%(Filename)%(Extension)" />
     <Reference Include="Dalamud;Dalamud.Common;Dalamud.Bindings.ImGui;Dalamud.Bindings.ImPlot;FFXIVClientStructs;InteropGenerator.Runtime;Lumina;Lumina.Excel;Newtonsoft.Json;Serilog" />
     <Reference Update="@(Reference)" HintPath="$(DalamudLibPath)%(Identity).dll" Private="false" />

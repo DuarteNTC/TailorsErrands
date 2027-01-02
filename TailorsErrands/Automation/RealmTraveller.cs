@@ -17,6 +17,7 @@ public sealed partial class RealmTraveller(IDalamudPluginInterface plugins, IFra
 {
     private readonly ICallGateSubscriber<int> version = plugins.GetIpcSubscriber<int>("MappingTheRealm.ApiVersion");
     private readonly ICallGateSubscriber<uint[], object?, Task> toNearest = plugins.GetIpcSubscriber<uint[], object?, Task>("MappingTheRealm.PathToNearestEobj");
+    private readonly ICallGateSubscriber<uint[], object?, Task> toPerson = plugins.GetIpcSubscriber<uint[], object?, Task>("MappingTheRealm.PathToNearestEnpc");
     private readonly ICallGateSubscriber<uint, CancellationToken, Task<(uint Territory, Vector3 Position)[]>> places =
         plugins.GetIpcSubscriber<uint, CancellationToken, Task<(uint Territory, Vector3 Position)[]>>("MappingTheRealm.GetObjectLocations");
 
@@ -54,6 +55,8 @@ public sealed partial class RealmTraveller(IDalamudPluginInterface plugins, IFra
     });
 
     public void GoToWorld(uint world) => this.Go(() => this.toWorld.InvokeFunc(world));
+
+    public void GoToPerson(uint person) => this.Go(() => this.toPerson.InvokeFunc([person], null)); // without options, so that the player's own settings count
 
     public void Stop()
     {

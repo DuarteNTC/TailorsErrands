@@ -420,8 +420,8 @@ internal sealed class RoutePage(Easel easel, Session session, WayBook book, Guid
     {
         const float Height = 24, Step = 28;
         var buttons = new List<(string Label, Role Role, string Tooltip, bool Works, Action Press)>();
-        if (session.Runs.LabelFor(errand) is { Length: > 0 } run)
-            buttons.Add((run, Role.Primary, session.Runs.ExplanationOf(errand), !session.Runs.IsWorking, () => session.Runs.Ask(this.plan.Look!, errand)));
+        if (session.Runs.OfferFor(errand) is { } offer)
+            buttons.Add((offer.Label, Role.Primary, offer.Explanation, offer.Works, () => session.Runs.Ask(this.plan.Look!, errand)));
         if (errand is { Kind: ErrandKind.Swap, Gains: [var only] })
             buttons.Add(("Use it", Role.Primary, "Puts this one into the look instead.\nThe dyes stay as they are.", true, () => this.taken = only));
         if (errand.Way is { } way && guidepost.ButtonFor(way, errand.Place, errand.Turn is Turn.Closed or Turn.Never ? Reach.Closed : book.Judge!.ReachOf(way)) is ({ Length: > 0 } label, var press))

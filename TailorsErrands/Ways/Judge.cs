@@ -34,9 +34,10 @@ public sealed record Act(uint Item, uint Count, Way? Way, IReadOnlyList<int> For
 
 /// <summary>The quests that still have to be done for something.</summary>
 /// <param name="Left">How many there are, with the last one.</param>
-/// <param name="Next">The name of the first of them.</param>
+/// <param name="Quest">The first of them. A row in the Quest sheet.</param>
+/// <param name="Next">Its name.</param>
 /// <param name="Place">Where that one starts. Null if it is not known.</param>
-public sealed record QuestLine(int Left, string Next, Location? Place);
+public sealed record QuestLine(int Left, uint Quest, string Next, Location? Place);
 
 /// <summary>
 /// Weighs the ways to get things for the character who is logged in: about how many minutes of play each one takes. That is rough, and only good for putting the
@@ -102,7 +103,7 @@ public sealed class Judge(WayFinder finder, ICharacter character, IMarket? marke
         {
             var (count, first) = finder.QuestsLeft(quest, IsDone);
             var (name, place) = finder.AboutQuest(first);
-            line = new QuestLine(count, name, place);
+            line = new QuestLine(count, first, name, place);
         }
 
         return this.lines[quest] = line;

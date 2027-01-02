@@ -168,13 +168,25 @@ internal sealed class WaysPage(Easel easel, Session session, WayBook book, Guide
         return this.Card(x, y, end, RoutePage.ThingFor(way), reach != Reach.Closed, $"{way.Container}", way.Container, top =>
         {
             float left = x + AirX, right = end - AirX, at = top;
+            var errand = session.Runs.ErrandFor(this.trail.Item, this.trail.Piece, option, place);
+            if (session.Runs.OfferFor(errand) is { } offer)
+            {
+                right -= easel.WidthOfButton(offer.Label);
+                if (easel.Button(offer.Label, Role.Primary, right, top, works: offer.Works, id: "run", tooltip: offer.Explanation))
+                    session.Runs.Ask(session.Open!, errand);
+                right -= 8;
+            }
+
             if (guidepost.ButtonFor(way, place, reach) is ({ Length: > 0 } label, var press))
             {
                 right -= easel.WidthOfButton(label);
                 if (easel.Button(label, Role.Normal, right, top))
                     press();
-                right -= 12;
+                right -= 8;
             }
+
+            if (right < end - AirX)
+                right -= 4;
 
             var stop = easel.Line(way.Title, Font.Bold16, reach == Reach.Closed ? this.Ink.Text3 : this.Ink.Text, left, at + 10, right - (way.Container != 0 ? 20 : 0));
             if (way.Container != 0)

@@ -197,7 +197,7 @@ internal sealed class People
             if (!found.TryGetValue(person, out var known))
                 found[person] = known = [];
             if (!known.Any(other => other.Place.IsNextTo(place)))
-                known.Add((place, festival));
+                known.Add((place with { Npc = person }, festival));
         }
     }
 

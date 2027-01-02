@@ -39,6 +39,10 @@ internal sealed class GalleryScenes
     public required PretendBoard Board { get; init; }
     public required PretendTraveller Traveller { get; init; }
     public required PretendHelper Helper { get; init; }
+
+    public required PretendShopper Shopper { get; init; }
+
+    public required PretendQuests Quests { get; init; }
     public required PretendPlates Plates { get; init; }
     public required PlateMaker Maker { get; init; }
     public required Belongings Having { get; init; }
@@ -69,7 +73,7 @@ internal sealed class GalleryScenes
 
     public void Run()
     {
-        foreach (var (name, draw) in new (string, Action)[] { ("g-home", this.Home), ("g-remove", this.Removal), ("g-errands", this.Errands), ("g-pieces", this.Pieces), ("g-ways", this.Ways), ("g-run", this.RunErrands), ("g-plate", this.PlatePages), ("g-atelier", this.Atelier), ("g-else", this.Else), ("g-speed", this.Speed) })
+        foreach (var (name, draw) in new (string, Action)[] { ("g-home", this.Home), ("g-remove", this.Removal), ("g-errands", this.Errands), ("g-pieces", this.Pieces), ("g-ways", this.Ways), ("g-run", this.RunErrands), ("g-visit", this.Visits), ("g-quests", this.DoQuests), ("g-plate", this.PlatePages), ("g-atelier", this.Atelier), ("g-else", this.Else), ("g-speed", this.Speed) })
         {
             if (!this.IsWanted(name))
                 continue;
@@ -404,7 +408,7 @@ internal sealed class GalleryScenes
         this.Session.Open = bought;
         this.Point(null);
         var (runs, runner) = (this.Session.Runs, this.Runner);
-        var label = runs.LabelFor(this.Session.Plan.Errands.First(errand => errand.Way?.IsMarket == true));
+        var label = runs.OfferFor(this.Session.Plan.Errands.First(errand => errand.Way?.IsMarket == true))!.Label;
         this.Press(label);
         this.Shot("g-run-buy-ask", -2, null);
         Same("it asks first", true, runs.IsAsking && !runner.IsWorking);
@@ -445,7 +449,7 @@ internal sealed class GalleryScenes
         this.Configuration.Looks.Add(fought);
         this.Session.Open = fought;
         this.Shot("g-run-duty", -2, null);
-        label = runs.LabelFor(this.Session.Plan.Errands.First(errand => runs.LabelFor(errand).Length > 0));
+        label = runs.OfferFor(this.Session.Plan.Errands.First(errand => runs.OfferFor(errand)?.Kind == RunKind.Duty))!.Label;
         this.Press(label);
         this.Shot("g-run-duty-ask", -2, null);
         this.Press("choice 1");
@@ -464,6 +468,195 @@ internal sealed class GalleryScenes
         Same("back to the errands again", false, runs.IsOpen(fought));
         this.Configuration.Looks.Remove(fought);
     }
+
+    private void Visits()
+    {
+        var (runs, runner) = (this.Session.Runs, this.Runner);
+        this.Know(this.Nothing(), Veteran, 100, Much);
+        this.Wear(this.Looks[0]);
+        var emperor = new Look { Title = "For the Emperor", Pieces = [.. Emperors(this.Data).Select(this.Gear)] };
+        this.Configuration.Looks.Add(emperor);
+        this.Session.Open = emperor;
+        this.Point(null);
+        this.Shot("g-visit", -2, null);
+        this.Press("Buy");
+        Same("it asks first", RunKind.Visit, runs.Question?.Kind);
+        this.Shot("g-visit-ask", -2, null);
+
+        // Choosing.
+        foreach (var pick in runs.Question!.Picks)
+            this.Press($"pick {pick.Item}");
+        Same("nothing is chosen", false, runs.CanBegin(runs.Question!));
+        this.Shot("g-visit-ask-none", -2, null);
+        this.Press("Start");
+        Same("nothing starts without anything", false, runner.IsWorking);
+        this.Press($"pick {runs.Question!.Picks[1].Item}");
+        this.Press($"pick {runs.Question!.Picks[2].Item}");
+        this.Shopper.Obstacle = "Knightshopper has to allow it first: type /knightshopper, open its settings and add TailorsErrands under IPC.";
+        this.Shot("g-visit-ask-obstacle", -2, null);
+        Same("it is not allowed to buy", false, runs.CanBegin(runs.Question!));
+        this.Press("choice 1");
+        Same("but it can walk", true, runs.CanBegin(runs.Question!));
+        this.Press("Cancel");
+        this.Press("Buy");
+        Same("walking is chosen right away", 1, runs.Chosen);
+        Same("everything is chosen again", 4, runs.Question!.Picks.Count(pick => pick.IsOn));
+        this.Press("Cancel");
+        this.Shopper.Obstacle = string.Empty;
+
+        // Two of them are bought.
+        this.Press("Buy");
+        this.Press($"pick {runs.Question!.Picks[0].Item}");
+        this.Press($"pick {runs.Question!.Picks[3].Item}");
+        this.Press("Start");
+        Same("only what is chosen", 2, runner.Job!.Goals.Count);
+        this.Pass(2);
+        this.Shot("g-visit-runs", -2, null);
+        this.Pass(200);
+        Same("bought", $"{RunState.Done} ", $"{runner.State} {runner.Problem}");
+        Same("what was ordered", 2, this.Shopper.Clicks.Count);
+        this.Shot("g-visit-done", -2, null);
+        this.Press("Done");
+
+        // From the page about a single piece.
+        this.Press("pieces");
+        this.Press("piece", 0);
+        this.Shot("g-visit-piece", -2, null);
+        this.Press("run", 0);
+        Same("one thing needs no choice", 0, runs.Question!.Picks.Count);
+        this.Shot("g-visit-piece-ask", -2, null);
+        this.Press("choice 1");
+        this.Press("Start");
+        this.Pass(40);
+        Same("the player's turn", true, runner.Job is VendorTrip { HasArrived: true });
+        this.Shot("g-visit-there", -2, null);
+        this.Press("Stop");
+        this.Press("OK");
+        Same("back to the page it was on", true, this.Session.Trail.IsOpen(emperor));
+        this.Press("run", 1);
+        Same("the market board", RunKind.Market, runs.Question?.Kind);
+        this.Shot("g-visit-piece-market", -2, null);
+        this.Press("Cancel");
+
+        // With too little money, and where the character has not been.
+        this.Know(this.Nothing(), Veteran, 100, 10);
+        this.Shot("g-visit-poor", -2, this.Middle("run"));
+        this.Press("run", 0);
+        Same("too little money", false, runs.IsAsking);
+        this.Know(this.Nothing(), need => need.Kind != NeedKind.Zone && Veteran(need) == true, 100, Much);
+        this.Shot("g-visit-far", -2, null);
+        this.Shopper.IsThere = false;
+        this.Know(this.Nothing(), Veteran, 100, Much);
+        this.Shot("g-visit-walk", -2, this.Middle("run"));
+        this.Traveller.IsThere = false;
+        this.Shot("g-visit-alone", -2, null);
+        this.Shopper.IsThere = this.Traveller.IsThere = true;
+        this.Press("back");
+        Same("back to the look", false, this.Session.Trail.IsOpen(emperor));
+        this.Configuration.Looks.Remove(emperor);
+
+        // Something that is paid for with things, which only the player can hand over.
+        var finder = this.Book.Finder!;
+        var traded = this.Data.GetExcelSheet<Item>().Where(WayFinder.IsPiece).Select(item => item.RowId).First(item => finder.Of(item) is [{ Kind: WayKind.Exchange, Prices: [_, _, ..], Places.Count: > 0, Needs.Count: 0 }]);
+        var swap = new Look { Title = "Something for something", Pieces = [this.Gear(traded)] };
+        var rich = this.Nothing();
+        foreach (var price in finder.Of(traded)[0].Prices)
+            rich.Add(price.Item, new Place(Storage.Inventory));
+        this.Know(rich, Veteran, 100, Much);
+        this.Configuration.Looks.Add(swap);
+        this.Session.Trail.Open(swap, swap.Pieces[0]);
+        this.Session.Open = swap;
+        this.Shot("g-visit-trade", -2, null);
+        this.Configuration.Looks.Remove(swap);
+
+        // The way back from something that an errand named: to the look, and never around in circles.
+        var coffer = this.Book.Of(33069)[0].Way.Container;
+        var look = new Look { Title = "There and back", Pieces = [this.Gear(33069)] };
+        this.Know(this.Nothing(), Veteran, 100, Much);
+        this.Configuration.Looks.Add(look);
+        this.Session.Open = look;
+        var trail = this.Session.Trail;
+        trail.Open(look, look.Pieces[0], coffer);
+        Same("it shows the coffer", $"{coffer} True False", $"{trail.Item} {trail.IsStart} {trail.IsPiece}");
+        this.Point(null);
+        this.Shot("g-visit-back", -2, null);
+        this.Press("back");
+        Same("straight back to the look", false, trail.IsOpen(look));
+        trail.Open(look, look.Pieces[0]);
+        trail.GoOn(coffer);
+        trail.GoOn(33069);
+        Same("the piece again", "33069 True True", $"{trail.Item} {trail.IsStart} {trail.IsPiece}");
+        trail.GoOn(coffer);
+        trail.GoOn(28063);
+        trail.GoOn(coffer);
+        Same("not twice in the trail", $"{coffer} False", $"{trail.Item} {trail.IsStart}");
+        trail.Back();
+        trail.Back();
+        Same("two steps lead out", false, trail.IsOpen(look));
+        trail.Open(look, look.Pieces[0], coffer);
+        trail.GoOn(33069);
+        trail.Back();
+        Same("one step back from the piece", $"{coffer} True", $"{trail.Item} {trail.IsStart}");
+        trail.Back();
+        this.Configuration.Looks.Remove(look);
+    }
+
+    private void DoQuests()
+    {
+        var (runs, runner) = (this.Session.Runs, this.Runner);
+        Func<Need, bool?> lazy = need => need.Kind != NeedKind.Quest && Veteran(need) == true;
+        this.Know(this.Nothing(), lazy, 100, Much);
+        this.Wear(this.Looks[0]);
+        var emperor = new Look { Title = "For the Emperor", Pieces = [.. Emperors(this.Data).Select(this.Gear)] };
+        this.Configuration.Looks.Add(emperor);
+        this.Session.Open = emperor;
+        this.Session.Trail.Open(emperor, emperor.Pieces[0]);
+        this.Point(null);
+        this.Shot("g-quests-button", -2, null);
+        this.Press("run", 0);
+        Same("it asks first", RunKind.Quests, runs.Question?.Kind);
+        this.Shot("g-quests-ask", -2, null);
+        this.Press("Start");
+        this.Pass(3);
+        Same("the quests begin", true, runner is { IsWorking: true, Job: QuestRun });
+        this.Shot("g-quests-runs", -2, null);
+        this.Quests.NeedsPlayer = true;
+        this.Pass(1);
+        this.Shot("g-quests-turn", -2, null);
+        this.Quests.NeedsPlayer = false;
+        this.Know(this.Nothing(), Veteran, 100, Much);
+        this.Point(null);
+        this.Pass(200);
+        Same("the way is free", $"{RunState.Done} ", $"{runner.State} {runner.Problem}");
+        this.Shot("g-quests-done", -2, null);
+        this.Press("Done");
+        this.Configuration.Looks.Remove(emperor);
+
+        // A quest that gives the piece itself.
+        var given = this.Data.GetExcelSheet<Item>().Where(WayFinder.IsPiece).Select(item => item.RowId).Where(item => this.Book.Finder!.Of(item) is [{ Kind: WayKind.Quest }, ..]).ElementAt(200);
+        var gift = new Look { Title = "A gift", Pieces = [this.Gear(given)] };
+        this.Know(this.Nothing(), lazy, 100, Much);
+        this.Configuration.Looks.Add(gift);
+        this.Session.Open = gift;
+        this.Session.Trail.Open(gift, gift.Pieces[0]);
+        this.Shot("g-quests-gift", -2, null);
+        this.Press("run", 0);
+        this.Shot("g-quests-gift-ask", -2, null);
+        this.Press("Cancel");
+        this.Quests.Unknown.UnionWith(Enumerable.Range(0, 200_000).Select(quest => (uint)quest));
+        runs.Forget();
+        this.Shot("g-quests-unknown", -2, this.Middle("run"));
+        this.Quests.Unknown.Clear();
+        this.Quests.IsThere = false;
+        this.Shot("g-quests-none", -2, null);
+        this.Quests.IsThere = true;
+        this.Press("back");
+        this.Configuration.Looks.Remove(gift);
+    }
+
+    /// <summary>Accessories that a vendor has after a quest. They are on the market board, too.</summary>
+    internal static IEnumerable<uint> Emperors(IDataManager data)
+        => new[] { "Earrings", "Necklace", "Bracelet", "Ring" }.Select(kind => data.GetExcelSheet<Item>().First(item => item.Name.ToString() == $"The Emperor's New {kind}").RowId);
 
     private void PlatePages()
     {

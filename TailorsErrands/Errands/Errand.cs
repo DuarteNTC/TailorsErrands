@@ -77,6 +77,14 @@ public readonly record struct Cost(Price Price, uint Have, uint From)
 /// <summary>One thing to do for a look: a visit, a duty, a quest.</summary>
 public sealed record Errand(ErrandKind Kind, Turn Turn, string Title)
 {
+    /// <summary>What an errand with a way is called.</summary>
+    /// <param name="hasPrice">For the market board: whether any price is known.</param>
+    public static string TitleFor(Way way, Location? place, bool hasPrice)
+        => IsVisit(way, place) ? $"Visit {place!.Person}" : !way.IsMarket ? way.Title : hasPrice ? "Buy on the market board" : "Look on the market board";
+
+    /// <summary>It is about somebody who sells or trades things.</summary>
+    public static bool IsVisit(Way way, Location? place) => place is { Person.Length: > 0 } && way.Kind is WayKind.Vendor or WayKind.GrandCompany or WayKind.Exchange or WayKind.Upgrade;
+
     public IReadOnlyList<Gain> Gains { get; init; } = [];
 
     /// <summary>Null for what takes no way, because the character has it already.</summary>

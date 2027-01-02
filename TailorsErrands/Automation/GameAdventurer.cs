@@ -1,10 +1,16 @@
 using System;
+using System.Linq;
+using System.Numerics;
 using Dalamud.Game.ClientState.Conditions;
+using Dalamud.Game.ClientState.Objects.Enums;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.Game.Control;
+using FFXIVClientStructs.FFXIV.Client.Game.Object;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Info;
 using TailorsErrands.Owned;
+using ObjectKind = Dalamud.Game.ClientState.Objects.Enums.ObjectKind;
 
 namespace TailorsErrands.Automation;
 
@@ -16,6 +22,7 @@ public sealed unsafe class GameAdventurer : IAdventurer
     private const int SoulCrystal = 13; // it does not wear out
     private const float FullCondition = 300; // for one percent
     private const long BetweenRolls = 2_000;
+    private const float TalkingDistance = 7;
 
     private static readonly ConditionFlag[] InTheWay = [ConditionFlag.BetweenAreas, ConditionFlag.BetweenAreas51, ConditionFlag.Casting, ConditionFlag.InCombat, ConditionFlag.Unconscious, ConditionFlag.Occupied,
         ConditionFlag.OccupiedInEvent, ConditionFlag.OccupiedInQuestEvent, ConditionFlag.OccupiedInCutSceneEvent, ConditionFlag.OccupiedSummoningBell, ConditionFlag.Occupied33, ConditionFlag.Occupied38,
@@ -82,6 +89,15 @@ public sealed unsafe class GameAdventurer : IAdventurer
     }
 
     public uint CountOf(uint item) => this.owned.Carried(item);
+
+    public void TalkTo(uint person)
+    {
+        if (this.objects.LocalPlayer is not { } me || TargetSystem.Instance() == null)
+            return;
+        var nearest = this.objects.Where(thing => thing.ObjectKind == ObjectKind.EventNpc && thing.BaseId == person && thing.IsTargetable).MinBy(thing => Vector3.DistanceSquared(thing.Position, me.Position));
+        if (nearest != null && Vector3.Distance(nearest.Position, me.Position) < TalkingDistance)
+            TargetSystem.Instance()->InteractWithObject((GameObject*)nearest.Address, false);
+    }
 
     /// <summary>The game says that the duty is complete.</summary>
     public void OnDutyDone() => this.DutiesDone++;

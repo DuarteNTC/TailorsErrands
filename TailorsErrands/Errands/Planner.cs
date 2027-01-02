@@ -52,7 +52,7 @@ public sealed class Planner
         /// <summary>What it needs from others, and the items it needs that for.</summary>
         public Dictionary<uint, Task> After { get; } = [];
 
-        public bool IsVisit => this.Place is { Person.Length: > 0 } && way!.Kind is WayKind.Vendor or WayKind.GrandCompany or WayKind.Exchange or WayKind.Upgrade;
+        public bool IsVisit => way != null && Errand.IsVisit(way, this.Place);
 
         /// <summary>The same for tasks that go together.</summary>
         public string Stop => way == null ? $"open {item}"
@@ -384,7 +384,7 @@ public sealed class Planner
         var needs = stop.SelectMany(task => task.Way!.Needs).Distinct().Where(need => need.Missing.Length > 0 && this.judge.Has(need) != true).ToList();
         if (place != null && this.judge.Has(place.Visit) == false)
             needs.Add(place.Visit);
-        var title = stop[0].IsVisit ? $"Visit {place!.Person}" : !isMarket ? way.Title : stop.All(task => task.Way!.World == 0) ? "Look on the market board" : "Buy on the market board";
+        var title = Errand.TitleFor(way, place, stop.Any(task => task.Way!.World != 0));
         return new Errand(ErrandKind.Get, turn, title)
         {
             Way = way,

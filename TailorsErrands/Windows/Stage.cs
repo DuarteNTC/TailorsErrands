@@ -355,11 +355,15 @@ public sealed partial class Stage(Art art, ILettering lettering)
         ImGui.Dummy(new Vector2(1, (y - start.Y) * this.Scale));
     }
 
+    /// <summary>For the preview tool: gets every place that reacts to the mouse, on the screen.</summary>
+    internal Action<string, Vector2, Vector2>? Seen { get; set; }
+
     /// <summary>A place that reacts to the mouse.</summary>
     public (bool Clicked, bool Hovered, bool Held) Area(string id, float x, float y, float width, float height)
     {
         ImGui.SetCursorScreenPos(this.At(x, y));
         var clicked = ImGui.InvisibleButton(id, new Vector2(width, height) * this.Scale);
+        this.Seen?.Invoke(id, ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
         var hovered = ImGui.IsItemHovered();
         if (hovered)
             ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);

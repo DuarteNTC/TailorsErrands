@@ -263,10 +263,13 @@ internal static unsafe class Preview
         var board = new PretendBoard(me);
         var traveller = new PretendTraveller(me, board);
         var helper = new PretendHelper(me);
+        var shopper = new PretendShopper(me);
+        var quests = new PretendQuests(me);
+        var purses = Purses.Read(game);
         var moment = 0L;
         var runner = new Runner(() => moment, _ => { }, _ => { });
-        var crew = new Crew(me, traveller, board, helper, market, duty => DutyFacts.Read(game, duty), world => data.GetExcelSheet<Lumina.Excel.Sheets.World>().GetRow(world).Name.ToString(), _ => { }, _ => { });
-        var runs = new RunDesk(pieces, runner, crew, configuration);
+        var crew = new Crew(me, traveller, board, helper, shopper, quests, market, duty => DutyFacts.Read(game, duty), world => data.GetExcelSheet<Lumina.Excel.Sheets.World>().GetRow(world).Name.ToString(), item => purses.TryGetValue(item, out var purse) ? purse : null, _ => { }, _ => { }, _ => { });
+        var runs = new RunDesk(pieces, book, runner, crew, configuration);
         var createMatcher = typeof(Plugin).GetMethod("CreateMatcher", BindingFlags.NonPublic | BindingFlags.Static)!.CreateDelegate<Func<LookMatcher>>();
         var importer = new LookImporter(new LinkReader(), createMatcher);
         var pretend = new PretendPlates();
@@ -281,7 +284,7 @@ internal static unsafe class Preview
         var portraits = new Portraits(textureProvider, data, pictures, log);
         var easel = new Easel(shelf, galleryLettering);
         var places = new Places(easel);
-        bound.Seen = places.See;
+        bound.Seen = stage.Seen = places.See;
         var window = new MainWindow(session, frame, bound, new GalleryDesign(easel, portraits, session, frame, book, guidepost, figure));
         window.OnOpen();
         ((Task)typeof(PieceFacts).GetField("tags", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(pieces)!).Wait();
@@ -294,7 +297,7 @@ internal static unsafe class Preview
             new GalleryScenes
             {
                 Places = places, Session = session, Configuration = configuration, Looks = looks, Book = book, Names = names, Data = data, Market = market, Importer = importer, Frame = frame,
-                Runner = runner, Me = me, Board = board, Traveller = traveller, Helper = helper, Plates = pretend, Maker = maker, Having = having, Worn = worn, Camera = camera,
+                Runner = runner, Me = me, Board = board, Traveller = traveller, Helper = helper, Shopper = shopper, Quests = quests, Plates = pretend, Maker = maker, Having = having, Worn = worn, Camera = camera,
                 Shot = Shot, Click = Click, Draw = Frame, Type = Type, Point = Point, Sources = Sources, IsWanted = IsWanted,
                 Know = (things, can, high, money) => (now, has, level, gil) = (things, can ?? Pretend, high, money),
                 Wear = look => character = look != null && pictures.Find(look) is { } photo ? (Load(photo).Handle, Vector2.One) : null,
@@ -305,6 +308,9 @@ internal static unsafe class Preview
                     for (var i = 0; i < times; i++, moment += 100)
                     {
                         helper.Tick();
+                        traveller.Tick();
+                        shopper.Tick();
+                        quests.Tick();
                         runner.Update();
                     }
                 },
@@ -378,6 +384,7 @@ internal static unsafe class Preview
         void Dress(int look) => character = pictures.Find(looks[look]) is { } photo ? (Load(photo).Handle, Vector2.One) : null;
 
         // Somebody in the middle of the story, who is good with a needle and has not opened their achievements.
+        const string KnightshopperHelperWords = "Knightshopper has to allow it first: type /knightshopper, open its settings and add TailorsErrands under IPC.";
         static bool? Pretend(Need need) => need.Kind switch
         {
             NeedKind.Achievement => null,
@@ -448,7 +455,7 @@ internal static unsafe class Preview
             (has, level) = (need => need.Kind is not (NeedKind.Event or NeedKind.Series), 100);
             Open(looks[0]);
             Scroll(100);
-            Click(button);
+            Press("Map");
             Same("the button of an errand", "ShowOnMap Varsarudh, Old Sharlayan (11.8, 9.9)", shown);
             Shot("errands-hover", -2, gain);
             Click(gain);
@@ -456,7 +463,7 @@ internal static unsafe class Preview
             Shot("errands-gain", -2);
             Click(back);
             shown = string.Empty;
-            Click(button);
+            Press("Map");
             Same("back to the errands", "ShowOnMap Varsarudh, Old Sharlayan (11.8, 9.9)", shown);
 
             // Somebody who has everything, in some way.
@@ -553,7 +560,7 @@ internal static unsafe class Preview
             const string FirstOne = "run-";
             if (!IsWanted(FirstOne))
                 return;
-            Vector2 tab = new(740, 338), button = new(1005, 422), back = new(290, 283), start = new(578, 764), cancel = new(675, 764);
+            Vector2 tab = new(740, 338), button = new(1005, 422), back = new(290, 283), start = new(578, 764);
             var nothing = new Belongings();
             nothing.Sources.AddRange(having.Sources);
             (has, level, now) = (need => need.Kind is not (NeedKind.Event or NeedKind.Series), 100, nothing);
@@ -571,15 +578,18 @@ internal static unsafe class Preview
             Same("it asks first", true, runs.IsAsking && !runner.IsWorking);
             traveller.IsThere = board.IsNear = false;
             Shot("run-buy-obstacle", -2);
-            Click(start);
+            Press("Buy");
             Same("nothing starts while something is in the way", false, runner.IsWorking);
             traveller.IsThere = true;
-            Click(cancel);
+            Press("Cancel");
             Same("the player does not want to", false, runs.IsAsking);
             Click(button);
-            Click(new Vector2(560, 700)); // up to 25% more
-            Shot("run-buy-chosen", -2, new Vector2(560, 575));
-            Click(start);
+            Press("choice 2"); // up to 25% more
+            Press($"pick {runs.Question!.Picks[1].Item}");
+            Shot("run-buy-chosen", -2, Middle("choice 1"));
+            Same("what the player left out", "True False True", string.Join(" ", runs.Question!.Picks.Select(pick => pick.IsOn)));
+            Press($"pick {runs.Question!.Picks[1].Item}");
+            Press("Buy");
             Same("the errand runs", "Working Shopping on the market board", $"{runner.State} {runner.Job?.Title}");
             Same("what the player chose the last time", 25, configuration.ExtraCost);
             Shot("run-buy-begins", -2);
@@ -625,6 +635,7 @@ internal static unsafe class Preview
                 for (var i = 0; i < times; i++, moment += 100)
                 {
                     helper.Tick();
+                    quests.Tick();
                     runner.Update();
                 }
             }
@@ -647,11 +658,42 @@ internal static unsafe class Preview
             Click(new Vector2(610, 881));
             Same("back to the errands again", false, runs.IsOpen(fought));
             helper.Unknown.UnionWith(Enumerable.Range(0, 3000).Select(i => (uint)i));
-            runs.ForgetDuties();
+            runs.Forget();
             Shot("run-duty-unknown", -2);
             helper.Unknown.Clear();
-            runs.ForgetDuties();
+            runs.Forget();
             configuration.Looks.Remove(fought);
+
+            // Somebody who sells things, and the quests they want first.
+            var emperor = new Look { Title = "For the Emperor", Pieces = [.. GalleryScenes.Emperors(data).Select(Gear)] };
+            configuration.Looks.Add(emperor);
+            session.Open = emperor;
+            Click(tab);
+            Shot("run-visit-button", -2);
+            Press("run");
+            Press($"pick {runs.Question!.Picks[0].Item}");
+            Shot("run-visit-ask", -2);
+            shopper.Obstacle = KnightshopperHelperWords;
+            Shot("run-visit-obstacle", -2);
+            shopper.Obstacle = string.Empty;
+            Press("Start");
+            Same("only what is chosen", 3, runner.Job!.Goals.Count);
+            Shot("run-visit-runs", -2);
+            Press("Stop");
+            Press("OK");
+            has = need => need.Kind is not (NeedKind.Event or NeedKind.Series or NeedKind.Quest);
+            ways.Open(emperor, emperor.Pieces[0]);
+            Shot("run-quests-button", -2);
+            Press("run");
+            Shot("run-quests-ask", -2);
+            Press("Start");
+            Same("the quests begin", true, runner.Job is QuestRun);
+            Pass(5);
+            Shot("run-quests-runs", -2);
+            Press("Stop");
+            Press("OK");
+            Same("back to the page it was on", true, ways.IsOpen(emperor));
+            configuration.Looks.Remove(emperor);
 
             LookPiece Gear(uint item) => new() { Kind = PieceKind.Gear, Id = item, Name = names.Of(PieceKind.Gear, item) };
             (has, level, now) = (Pretend, 90, having);
@@ -682,7 +724,7 @@ internal static unsafe class Preview
             Shot("ways-coffer-hover", -2, new Vector2(800, 430));
             Click(new Vector2(800, 430));
             Shot("ways-coffer", -2);
-            Click(new Vector2(995, 468));
+            Press("Map");
             Same("the button for the map", "ShowOnMap Enie, The Firmament (12.1, 14.0)", shown);
             Click(back);
             Same("one step back", true, ways.IsOpen(many));
@@ -1261,6 +1303,19 @@ internal static unsafe class Preview
                 return;
             Renderer.Png(Path.Combine(args[0], name + ".png"), Renderer.Raster(ImGui.GetDrawData(), width, height, textures), width, height);
             Console.WriteLine($"{name}: {settled - start} ms, drawn in {Environment.TickCount64 - settled} ms");
+        }
+
+        // A place in the book, by its name.
+        Vector2 Middle(string name, int number = 0)
+        {
+            var (from, to) = places.Find(name, number);
+            return ((from + to) / 2 / scale) + corner;
+        }
+
+        void Press(string name, int number = 0)
+        {
+            Point(null);
+            Click(Middle(name, number));
         }
 
         void Click(Vector2 place, bool ctrl = false, float wheel = 0)

@@ -120,6 +120,6 @@ public sealed class Runner(Func<long> clock, Action<string> report, Action<strin
 
         report($"{job.Title}: {(problem.Length == 0 ? "done" : problem)} {string.Join(", ", job.Goals.Select(goal => $"{goal.Got} of {goal.Count}x{goal.Item}{(goal.Note.Length > 0 ? $" ({goal.Note})" : string.Empty)}"))}");
         if (problem != ByPlayer)
-            tell(problem.Length == 0 ? $"{job.Title}: everything is there." : $"{job.Title}: {problem}");
+            tell(problem.Length == 0 ? $"{job.Title}: {job.Success}" : $"{job.Title}: {problem}");
     }
 }

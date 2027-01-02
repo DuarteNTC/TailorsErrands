@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -69,6 +70,8 @@ public sealed class Plugin : IDalamudPlugin
     private readonly PlateMaker plateMaker;
     private readonly GameAdventurer adventurer;
     private readonly RealmTraveller traveller = new(PluginInterface, Framework, ClientState, DataManager, Log);
+    private readonly RewardChooser rewards = new(AddonLifecycle, Framework, GameGui, Log);
+    private readonly Lazy<Dictionary<uint, Purse>> purses = new(() => Purses.Read(DataManager.GameData));
     private readonly Runner runner;
     private long nextUpdate;
 
@@ -95,7 +98,7 @@ public sealed class Plugin : IDalamudPlugin
         this.runner = new Runner(() => Environment.TickCount64, line => Log.Information("{Line}", line), line => ChatGui.Print(line, "Tailor's Errands"));
         var pieces = new PieceFacts(CreateTags, book);
         var session = new Session(configuration, new LookImporter(this.linkReader, CreateMatcher), pieces, new ErrandPlan(pieces, book, names), new WayTrail(pieces, book, names),
-            new RunDesk(pieces, this.runner, this.CreateCrew(), configuration), new PlateDesk(pieces, this.plateMaker, this.owned.ArmoireTakes), pictures, this.owned, CreateWardrobe, names);
+            new RunDesk(pieces, book, this.runner, this.CreateCrew(), configuration), new PlateDesk(pieces, this.plateMaker, this.owned.ArmoireTakes), pictures, this.owned, CreateWardrobe, names);
         var frame = new WindowFrame(configuration);
         var figure = new Figure(this.preview);
         this.mainWindow = new MainWindow(session, frame, new Book(new Stage(this.art, this.lettering), session, frame, book, guidepost, figure, pictures, this.photos),
@@ -197,10 +200,14 @@ public sealed class Plugin : IDalamudPlugin
         this.traveller,
         new GameMarketBoard(ObjectTable, DataManager),
         new AutoDutyHelper(PluginInterface, CommandManager),
+        new KnightshopperHelper(PluginInterface, Log),
+        new QuestionableHelper(PluginInterface),
         this.prices,
         duty => DutyFacts.Read(DataManager.GameData, duty),
         world => DataManager.GetExcelSheet<World>().GetRowOrDefault(world)?.Name.ToString() ?? "another world",
+        item => this.purses.Value.TryGetValue(item, out var purse) ? purse : null,
         new Hush(PluginInterface).Set,
+        this.rewards.Want,
         line => Log.Information("{Line}", line));
 
     // At a summoning bell, also while the window is closed.

@@ -68,7 +68,7 @@ internal sealed class OneLookPage(Easel easel, Session session, WayBook book, Gu
         }
         else if (isWay)
         {
-            this.DrawBack(session.Trail.IsPiece ? "Look" : "Back", session.Trail.Back);
+            this.DrawBack(session.Trail.IsStart ? "Look" : "Back", session.Trail.Back);
             this.DrawTitle("How to get it", this.ways.CountWords);
             this.ways.Draw();
         }

@@ -29,10 +29,22 @@ internal sealed class RunPage(Easel easel, Session session)
 
         easel.Box(Left, Top, Width, Bottom - Top, 0, this.Ink.Page);
         var map = new Cloth(easel, Left, Top + 26, Width, 540);
-        if (job is DutyFarm farm)
-            this.DrawRing(map, farm);
-        else
-            this.DrawWorlds(map, errand, session.Pieces, job);
+        switch (job)
+        {
+            case DutyFarm farm:
+                this.DrawRing(map, Thing.Gate, Math.Max(1, farm.Runs) - 1, 12, $"Run {Math.Max(1, farm.Runs)}", "One stitch for each run");
+                break;
+            case QuestRun quests:
+                this.DrawRing(map, Thing.Scroll, quests.Done, quests.All, quests.Done < quests.All ? $"Quest {quests.Done + 1} of {quests.All}" : "All quests are done", "One stitch for each quest");
+                break;
+            case VendorTrip trip:
+                this.DrawVisit(map, errand, trip);
+                break;
+            default:
+                this.DrawWorlds(map, errand, session.Pieces, job);
+                break;
+        }
+
         easel.Down(Left + Width, Top, Bottom - Top);
 
         // How it stands, what it is for, and the button that ends it.
@@ -69,13 +81,14 @@ internal sealed class RunPage(Easel easel, Session session)
             return;
         easel.Slip("question", 44, 470, (x, y, end) =>
         {
-            y = DrawHeading(easel, question.IsMarket ? Thing.Board : Thing.Gate, question.Title, question.About, x, y, end) + 14;
+            y = DrawHeading(easel, question.Kind switch { RunKind.Market => Thing.Board, RunKind.Duty => Thing.Gate, RunKind.Quests => Thing.Scroll, _ => Thing.Bag }, question.Title, question.About, x, y, end) + 14;
+            y = this.DrawPicks(question.Picks, x, y, end);
             foreach (var (i, choice) in question.Choices.Index())
                 y = this.DrawChoice(i, choice, x, y, end) + 7;
             if (question.Obstacle.Length > 0)
                 y = easel.Paragraph(question.Obstacle, Font.Text14, this.Ink.Bad, x, y, end) + 4;
             y += 7;
-            var works = question.Obstacle.Length == 0 && question.Choices[this.runs.Chosen].Works;
+            var works = this.runs.CanBegin(question);
             var (starts, cancels) = DrawAnswers(easel, question.Start, "Cancel", y, end, works);
             if (cancels)
                 this.runs.Cancel();
@@ -116,6 +129,41 @@ internal sealed class RunPage(Easel easel, Session session)
         var x = end - easel.WidthOfButton(first);
         var accepts = easel.Button(first, role, x, y, height: Height, works: works);
         return (accepts, second.Length > 0 && easel.Button(second, Role.Normal, x - 8 - easel.WidthOfButton(second), y, height: Height));
+    }
+
+    // Side by side if there are many.
+    private float DrawPicks(IReadOnlyList<Pick> picks, float x, float y, float end)
+    {
+        const float Row = 32, Gap = 8;
+        if (picks.Count == 0)
+            return y;
+        var columns = picks.Count > 4 ? 2 : 1;
+        var width = (end - x - ((columns - 1) * Gap)) / columns;
+        foreach (var (i, pick) in picks.Index())
+        {
+            float left = x + (i % columns * (width + Gap)), top = y + (i / columns * Row), middle = top + (Row / 2) - 1, stop = left + width - 6;
+            var (clicked, hovered, _) = easel.Area($"pick {pick.Item}", left, top, width, Row - 2);
+            if (clicked)
+                this.runs.Toggle(pick);
+            if (hovered)
+                easel.Box(left, top, width, Row - 2, 4, this.Ink.Field);
+            if (pick.IsOn)
+            {
+                easel.Box(left + 6, middle - 8, 16, 16, 3, this.Ink.Accent);
+                easel.Icon(Sketch.Check, left + 14, middle, 12, this.Ink.Page, 2.4f);
+            }
+            else
+            {
+                easel.Frame(left + 6, middle - 8, 16, 16, 3, this.Ink.Text4, 2);
+            }
+
+            easel.Item(pick.Icon, left + 30, middle - 12, 24);
+            if (pick.Price.Length > 0)
+                stop = easel.AtRight(pick.Price, Font.Text14, pick.IsOn ? this.Ink.Text2 : this.Ink.Text4, stop, middle) - 8;
+            easel.Line(pick.Name, Font.Text14, pick.IsOn ? this.Ink.Text : this.Ink.Text3, left + 62, middle, stop);
+        }
+
+        return y + ((picks.Count + columns - 1) / columns * Row) + 10;
     }
 
     private float DrawChoice(int number, Choice choice, float x, float y, float end)
@@ -220,27 +268,57 @@ internal sealed class RunPage(Easel easel, Session session)
         }
     }
 
-    // One stitch for each run.
-    private void DrawRing(Cloth map, DutyFarm farm)
+    // From where the character was to somebody who has what they want.
+    private void DrawVisit(Cloth map, Errand errand, VendorTrip trip)
     {
-        const int Stitches = 12;
-        const float Radius = 218, Step = MathF.Tau / Stitches;
+        var isles = RoutePage.PlacesFor(2);
+        var arrived = trip.HasArrived || this.runs.State == RunState.Done;
+        var state = this.runs.State switch { RunState.Done => Progress.Done, RunState.Stopped => Progress.Bad, _ => arrived ? Progress.Now : Progress.Off };
+        var place = errand.Place!;
+        map.Isle(isles[0], 11, Progress.On);
+        map.Isle(isles[1], (int)place.Territory + 7, arrived ? Progress.On : Progress.Off);
+        (string Title, string About)[] labels = [("Where you were", string.Empty), (place.Person, place.Zone)];
+        var knots = new[] { isles[0].Edge(Towards(isles[0], isles[1])), isles[1].Edge(Towards(isles[1], isles[0])) };
+        var words = labels.Select((label, i) => map.RoomFor(isles[i].X, isles[i].Y + isles[i].Down + 12, label.Title, label.About, 200)).Concat(isles.Select(RoutePage.RoomOfThing)).ToList();
+        var curve = RoutePage.Between(map, knots[0], knots[1], words);
+        map.Thread(curve, true);
+        if (this.runs.IsWorking && !arrived)
+            map.Put(Thing.Needle, curve.On(0.5f).X, curve.On(0.5f).Y, 0.95f, turn: curve.TurnAt(0.5f));
+        for (var i = 0; i < 2; i++)
+        {
+            map.Put(i == 0 ? Thing.House : Thing.Bag, isles[i], i == 0 || arrived ? Progress.On : Progress.Off, 0.78f * MathF.Min(1.4f, isles[i].Down / 84), new Vector2(0, -6));
+            map.Knot(knots[i], $"{i + 1}", i == 0 ? Progress.Done : state);
+            map.Label(isles[i].X, isles[i].Y + isles[i].Down + 12, labels[i].Title, labels[i].About, 200);
+        }
+
+        static float Towards(Isle from, Isle to) => MathF.Atan2(to.Y - from.Y, to.X - from.X);
+    }
+
+    /// <param name="done">How many stitches are made.</param>
+    /// <param name="all">How many there are. If it takes more, it starts again.</param>
+    private void DrawRing(Cloth map, Thing thing, int done, int all, string title, string about)
+    {
+        const int Most = 36;
+        const float Radius = 218;
+        var stitches = Math.Clamp(all, 1, Most);
+        var step = MathF.Tau / stitches;
+        var gap = MathF.Min(0.12f, step / 5);
         var middle = new Vector2(280, 262);
         map.Isle(new Isle(middle.X, middle.Y, 142, 128), 83, Progress.On);
-        map.Put(Thing.Gate, middle.X, middle.Y - 4, 1.5f);
-        var runs = Math.Max(1, farm.Runs);
-        var now = (runs - 1) % Stitches;
-        for (var i = 0; i < Stitches; i++)
+        map.Put(thing, middle.X, middle.Y - 4, 1.5f);
+        var now = all > Most ? done * Most / all : all == done ? stitches : done % stitches;
+        for (var i = 0; i < stitches; i++)
         {
             if (i == now)
                 continue;
             var points = new List<Vector2>();
-            for (var part = 0; part <= 6; part++)
-                points.Add(On((i * Step) + 0.12f + (part * (Step - 0.24f) / 6)));
-            map.Stitch(points, 12, i < now ? map.ColourAt(points[3].X) : this.Ink.Field);
+            var parts = Math.Max(6, 72 / stitches);
+            for (var part = 0; part <= parts; part++)
+                points.Add(On((i * step) + gap + (part * (step - (2 * gap)) / parts)));
+            map.Stitch(points, 12, i < now ? map.ColourAt(points[parts / 2].X) : this.Ink.Field);
         }
 
-        var angle = (now + 0.5f) * Step;
+        var angle = (Math.Min(now, stitches - 1) + 0.5f) * step;
         var at = On(angle);
         if (this.runs.State == RunState.Done)
             map.Knot(at, string.Empty, Progress.Done);
@@ -248,7 +326,7 @@ internal sealed class RunPage(Easel easel, Session session)
             map.Knot(at, string.Empty, Progress.Bad);
         else
             map.Put(Thing.Needle, at.X, at.Y, 0.95f, this.Ink.Text, turn: angle * 180 / MathF.PI);
-        map.Label(middle.X, 404, $"Run {runs}", "One stitch for each run");
+        map.Label(middle.X, 404, title, about);
 
         Vector2 On(float turn) => middle + (Radius * new Vector2(MathF.Sin(turn), -MathF.Cos(turn)));
     }

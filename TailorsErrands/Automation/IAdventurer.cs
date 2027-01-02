@@ -36,4 +36,8 @@ public interface IAdventurer
 
     /// <summary>If the game wants to know who gets this item out of a coffer, says that the character would like to.</summary>
     void RollFor(uint item);
+
+    /// <summary>Talks to somebody who stands close enough, and does nothing if they do not.</summary>
+    /// <param name="person">A row in the ENpcBase sheet.</param>
+    void TalkTo(uint person);
 }

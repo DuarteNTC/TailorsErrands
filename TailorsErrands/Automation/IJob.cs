@@ -43,6 +43,9 @@ public interface IJob
     /// <summary>What happens at the moment.</summary>
     string Doing { get; }
 
+    /// <summary>What to say once every goal is reached.</summary>
+    string Success => "You have everything.";
+
     IReadOnlyList<Goal> Goals { get; }
 
     /// <summary>Goes on from each step when what that waits for has happened. Ends with a <see cref="Halt"/> if something is in the way.</summary>
